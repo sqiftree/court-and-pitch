@@ -1,0 +1,76 @@
+{
+  "as_of": "2025-09-01T12:00:00+07:00",
+  "mode": "synthetic",
+  "alpha": 1.0,
+  "window": null,
+  "history": [
+    {
+      "fixture_id": "SYN-UP-H1",
+      "kickoff": "2025-08-03T19:00:00+07:00",
+      "home": "Alpha",
+      "away": "Beta",
+      "home_goals": 2,
+      "away_goals": 0,
+      "observed_at": "2025-08-03T21:00:00+07:00"
+    },
+    {
+      "fixture_id": "SYN-UP-H2",
+      "kickoff": "2025-08-05T19:00:00+07:00",
+      "home": "Gamma",
+      "away": "Delta",
+      "home_goals": 1,
+      "away_goals": 1,
+      "observed_at": "2025-08-05T21:00:00+07:00"
+    },
+    {
+      "fixture_id": "SYN-UP-H3",
+      "kickoff": "2025-08-09T19:00:00+07:00",
+      "home": "Delta",
+      "away": "Alpha",
+      "home_goals": 0,
+      "away_goals": 3,
+      "observed_at": "2025-08-09T21:00:00+07:00"
+    },
+    {
+      "fixture_id": "SYN-UP-H4",
+      "kickoff": "2025-08-12T19:00:00+07:00",
+      "home": "Beta",
+      "away": "Gamma",
+      "home_goals": 2,
+      "away_goals": 1,
+      "observed_at": "2025-08-12T21:00:00+07:00"
+    },
+    {
+      "fixture_id": "SYN-UP-H5",
+      "kickoff": "2025-08-16T19:00:00+07:00",
+      "home": "Gamma",
+      "away": "Alpha",
+      "home_goals": 1,
+      "away_goals": 2,
+      "observed_at": "2025-08-16T21:00:00+07:00"
+    },
+    {
+      "fixture_id": "SYN-UP-H6",
+      "kickoff": "2025-08-20T19:00:00+07:00",
+      "home": "Alpha",
+      "away": "Delta",
+      "home_goals": 1,
+      "away_goals": 1,
+      "observed_at": "2025-09-02T09:00:00+07:00"
+    }
+  ],
+  "upcoming": [
+    {
+      "fixture_id": "SYN-UP-U1",
+      "kickoff": "2025-09-06T19:00:00+07:00",
+      "home": "Alpha",
+      "away": "Gamma"
+    },
+    {
+      "fixture_id": "SYN-UP-U2",
+      "kickoff": "2025-09-07T16:30:00+07:00",
+      "home": "Beta",
+      "away": "Delta"
+    }
+  ]
+}

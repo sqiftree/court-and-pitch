@@ -15,6 +15,10 @@ python -m unittest discover -s tests -v
 
 Demo: 30 laga buatan, 10 grup mingguan, log loss 1,1328 dan Brier 0,6889. Bukan estimasi akurasi pada liga nyata. Model mengabaikan identitas tim, pemain dan kabar cedera. Data contoh mengasumsikan hasil grup sebelumnya sudah tersedia; kickoff saja tidak membuktikan ketersediaan hasil di dunia nyata. Tracker waktu observasi dan revisi SQLite masuk M1.
 
+## Prediksi laga mendatang
+
+Untuk memprediksi laga tanpa skor, lihat [contoh CLI JSON dan penyimpanan SQLite](docs/FORECAST.md). Untuk membandingkan metode dan panjang riwayat pada laga yang sama, lihat [eksperimen EPL](docs/EPL_EXPERIMENT.md). Model eksperimen tidak otomatis dipakai oleh CLI.
+
 ## Eksperimen pertama
 
 Apakah informasi pemain memperbaiki probabilitas menang, seri, atau kalah dibanding model yang hanya mengenal tim?

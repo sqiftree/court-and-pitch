@@ -2,6 +2,19 @@
 
 Lab open source untuk belajar membaca pertandingan lewat data. Sepak bola jadi fokus pertama; NBA jadi ruang untuk mengenal pemain, rotasi, dan jalannya laga. Mulai dari [PRD untuk agent](docs/PRD.md) untuk kontrak logika dan urutan build. Baca [panduan kontribusi](CONTRIBUTING.md) sebelum menambahkan data. Belum ada prediksi pertandingan nyata.
 
+## Coba milestone M0 (offline)
+
+Dari root repo dengan Python 3.11+, tanpa instal paket atau API key:
+
+```sh
+python run_baseline.py
+python -m unittest discover -s tests -v
+```
+
+**Kartu model:** baseline 1X2 waktu normal. Inputnya hanya hitungan hasil kandang/seri/tandang sebelum grup kickoff saat ini, dengan prior satu per kelas. Pada contoh sintetis, tiga laga pertama dimenangkan tuan rumah: peluang grup berikutnya menjadi 4/6, 1/6, 1/6. Seluruh laga serentak diprediksi sebelum hasil grup dipakai. Output `--json` menyertakan probabilitas tiap laga dan skor evaluasi.
+
+Demo: 30 laga buatan, 10 grup mingguan, log loss 1,1328 dan Brier 0,6889. Bukan estimasi akurasi pada liga nyata. Model mengabaikan identitas tim, pemain dan kabar cedera. Data contoh mengasumsikan hasil grup sebelumnya sudah tersedia; kickoff saja tidak membuktikan ketersediaan hasil di dunia nyata. Tracker waktu observasi dan revisi SQLite masuk M1.
+
 ## Eksperimen pertama
 
 Apakah informasi pemain memperbaiki probabilitas menang, seri, atau kalah dibanding model yang hanya mengenal tim?

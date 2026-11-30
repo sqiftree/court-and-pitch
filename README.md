@@ -1,6 +1,6 @@
 # Court and Pitch
 
-Lab pribadi untuk belajar membaca pertandingan lewat data. Sepak bola jadi fokus pertama; NBA jadi ruang untuk mengenal pemain, rotasi, dan jalannya laga. Status: rancangan riset, belum menghasilkan prediksi.
+Lab open source untuk belajar membaca pertandingan lewat data. Sepak bola jadi fokus pertama; NBA jadi ruang untuk mengenal pemain, rotasi, dan jalannya laga. Mulai dari [PRD untuk agent](docs/PRD.md) untuk kontrak logika dan urutan build. Baca [panduan kontribusi](CONTRIBUTING.md) sebelum menambahkan data. Belum ada prediksi pertandingan nyata.
 
 ## Eksperimen pertama
 

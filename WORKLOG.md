@@ -1,15 +1,18 @@
 # Worklog
 
-- Inisialisasi oleh Mes: membuat repo privat dan mendokumentasikan usulan eksperimen pemain. Belum mengimpor data atau menjalankan backtest.
-- Membuka repo untuk komunitas, menambahkan lisensi MIT, panduan kontribusi dan PRD implementasi serta evaluasi.
-- Mes: menambahkan katalog GitHub dan Kaggle serta menguji baseline frekuensi pada EPL 2023/24 tanpa mengunggah data mentah.
-- Mes: menyiapkan PR M0 untuk review, dengan CLI offline, fixture sintetis, kartu model dan CI.
+- Mes created the private repository and documented a proposed experiment on player information. No data had been imported and no backtest had been run.
+- The project opened to the community with an MIT license, contribution guidelines and requirements for implementation and evaluation.
+- Mes catalogued GitHub and Kaggle sources and tested an outcome-frequency baseline on the 2023/24 EPL season without uploading raw data.
+- Mes prepared the M0 pull request with an offline CLI, synthetic fixtures, a model card and CI. [PR #1](https://github.com/sqiftree/court-and-pitch/pull/1) brought M0 into `main`.
 
-## Checkpoint untuk sesi baru
+## Upcoming forecasts and EPL evaluation
 
-M0 sudah masuk `main` lewat PR #1. Pekerjaan berikutnya dimulai di `feat/upcoming-training`. Cek `git status -sb` dan PR terbaru dulu; jangan hapus file untracked atau ulang eksperimen yang hasilnya sudah bisa diverifikasi.
+Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftree/court-and-pitch/pull/2).
 
-- Jalur agent: CLI JSON untuk laga mendatang tanpa skor. Gunakan hanya hasil yang sudah diketahui saat prediksi dibuat; simpan prediksi sebelum kickoff di SQLite. Lihat `docs/FORECAST.md` dan `tests/test_forecast.py`.
-- Jalur eksperimen: cek `experiments/`, bandingkan metode dan panjang riwayat 1/2/4 musim pada laga validasi yang sama. Pilih lewat log loss validasi, lalu laporkan log loss, Brier, dan jumlah laga musim uji terpisah. Jangan simpulkan efek pemain tanpa perbandingan tim saja vs tim+pemain.
-- Mes: CLI JSON dan penyimpanan SQLite selesai diuji, termasuk batas kickoff dan replay sintetis. Eksperimen 12 kandidat selesai; Poisson 4 musim terpilih di validasi 2023/24. Pada 380 laga uji 2024/25: log loss 1,038779 dan Brier 0,625362. Hasil lengkap dan cara reproduksi ada di `docs/EPL_EXPERIMENT.md`.
-- Checkpoint: 86 tes lokal lulus. Pembekuan tepat saat kickoff ditolak untuk data nyata dan ditandai replay untuk data sintetis. Waktu diambil setelah SQLite mendapat kunci tulis. Berikutnya review branch `feat/upcoming-training` sebelum merge. Model eksperimen belum menggantikan baseline CLI; efek pemain belum diuji.
+- The [JSON CLI](docs/FORECAST.md) takes unscored upcoming matches, uses only results known at forecast time and freezes predictions in SQLite. The store reads the clock after acquiring the write lock. At the first kickoff, it rejects a real-data freeze and labels a synthetic freeze as a replay. See [forecast tests](tests/test_forecast.py).
+- The [EPL experiment](docs/EPL_EXPERIMENT.md) compared 12 candidates using one, two or four seasons of history on the same validation matches. The four-season Poisson model had the lowest validation log loss in 2023/24. Across 380 held-out matches in 2024/25, its log loss was 1.038779 and its Brier score was 0.625362. The experiment did not replace the CLI baseline or test player effects.
+- At the pre-merge checkpoint, 86 local tests passed, including kickoff boundary and synthetic replay checks.
+
+## English edition
+
+- Mes translated the project for English-speaking readers and contributors. The original results and data redistribution rules still apply.

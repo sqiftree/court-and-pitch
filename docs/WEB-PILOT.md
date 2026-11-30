@@ -1,12 +1,12 @@
-# Pilot sumber web: PSG vs Inter, final Liga Champions 2025
+# Web source pilot: PSG vs Inter, 2025 Champions League final
 
-**Keputusan:** mulai baseline offline. Pasangan artikel ini cukup untuk menguji cara membaca sumber; satu final tidak cukup untuk menilai akurasi suatu situs.
+**Decision:** start with an offline baseline. This pair of articles is enough to test how to read sources; one final is not enough to judge a site's accuracy.
 
-**Sebelum pertandingan.** Preview Opta bertanggal 31 Mei membedakan peluang PSG menang dalam 90 menit (44,6%), seri (26,4%) dan kemenangan Inter (29%) dari peluang PSG mengangkat trofi (56,6%).[1] Simpan sebagai dua target. Karena pembacaan ini retrospektif dan belum ada snapshot bertimestamp sebelum kickoff, jangan masukkan contoh ini ke papan skor live atau backtest dengan cutoff tertentu.
+**Before the match.** The Opta preview dated 31 May separates PSG's chance of winning in 90 minutes (44.6%), a draw (26.4%), and an Inter win (29%) from PSG's chance of lifting the trophy (56.6%).[1] Store these as two targets. Because this reading is retrospective and there is no timestamped snapshot before kickoff, do not put this example on a live scoreboard or in a backtest with a fixed cutoff.
 
-**Sesudah pertandingan.** Pada 3 Juni pengamat teknis UEFA menyoroti pressing Dembélé serta pertukaran posisi pemain PSG.[2] Gunakan catatan ini untuk pertanyaan berikutnya: apakah tekanan barisan depan di *pertandingan sebelumnya* memperbaiki model tim pada laga berikut? Jangan memakai aksi Dembélé pada final sebagai fitur untuk memprediksi final itu sendiri.
+**After the match.** On 3 June, a UEFA technical observer highlighted Dembélé's pressing and PSG's positional interchanges.[2] Use this note for the next question: does front-line pressure in *the previous match* improve the team model in the following match? Do not use Dembélé's actions in the final as a feature for predicting that final itself.
 
-**Untuk pertandingan berikutnya:** tetapkan daftar laga sebelum mengetahui hasil, termasuk laga yang tidak diliput situs. Catat URL asli, target, zona waktu, kapan versi dilihat, dan apakah angkanya lengkap. Preview yang hanya memilih pemenang tidak boleh diubah menjadi probabilitas buatan. Artikel yang mengutip model sama bukan pembanding independen. Pisahkan catatan retrospektif dari tabel fitur. Jangan mengambil feed otomatis atau menerbitkan arsip pihak ketiga sebelum izin jelas.
+**For the next match:** fix the list of fixtures before knowing the results, including matches the site does not cover. Record the original URL, target, time zone, when the version was viewed, and whether the numbers are complete. A preview that only picks a winner must not be turned into an invented probability. Articles citing the same model are not independent comparisons. Keep retrospective notes separate from the feature table. Do not scrape automated feeds or publish third-party archives before permission is clear.
 
 ## Sources
 

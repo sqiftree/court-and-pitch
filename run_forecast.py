@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""CLI offline untuk prakiraan laga mendatang.
+"""Offline CLI for forecasting upcoming fixtures.
 
-Contoh:
+Example:
 
     python run_forecast.py --input data/synthetic_upcoming.json \
-        --as-of 2025-09-01T12:00:00+07:00 --db hasil.sqlite --json
+        --as-of 2025-09-01T12:00:00+07:00 --db results.sqlite --json
 
-Tidak ada akses jaringan. Semua data berasal dari berkas JSON dan hasil beku
-ditulis ke SQLite yang ditentukan pemanggil.
+No network access. All data comes from the JSON file and the frozen results
+are written to the SQLite file named by the caller.
 """
 
 from __future__ import annotations
@@ -29,46 +29,49 @@ from courtpitch.store import ForecastStore, StoreError
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Prakiraan offline laga mendatang dari riwayat yang sudah diamati."
+        description="Offline forecast of upcoming fixtures from already observed history."
     )
     parser.add_argument(
         "--input",
         required=True,
-        help="Berkas JSON berisi as_of, history, dan upcoming.",
+        help="JSON file containing as_of, history and upcoming.",
     )
     parser.add_argument(
         "--as-of",
         required=True,
         dest="as_of",
-        help="Batas waktu eksplisit, ISO 8601 dengan offset, misalnya 2025-09-01T12:00:00+07:00.",
+        help=(
+            "Explicit cutoff time, ISO 8601 with an offset, for example "
+            "2025-09-01T12:00:00+07:00."
+        ),
     )
     parser.add_argument(
         "--db",
         default=None,
-        help="Berkas SQLite tujuan pembekuan hasil. Opsional.",
+        help="SQLite file for the frozen results. Optional.",
     )
     parser.add_argument(
         "--alpha",
         type=float,
         default=None,
-        help="Penghalusan Laplace. Default mengikuti JSON atau 1.0.",
+        help="Laplace smoothing. Defaults to the JSON value or 1.0.",
     )
     parser.add_argument(
         "--window",
         type=int,
         default=None,
-        help="Jumlah laga terakhir yang dipakai. Default mengikuti JSON atau semua.",
+        help="Number of most recent fixtures to use. Defaults to the JSON value or all.",
     )
     parser.add_argument(
         "--mode",
         default=None,
-        help="Label mode data, misalnya synthetic. Default mengikuti JSON.",
+        help="Data mode label, for example synthetic. Defaults to the JSON value.",
     )
     parser.add_argument(
         "--json",
         action="store_true",
         dest="as_json",
-        help="Cetak keluaran JSON untuk integrasi agen.",
+        help="Print JSON output for agent integration.",
     )
     return parser
 
@@ -112,7 +115,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(render_text(forecast))
             if freeze_info is not None:
                 print(
-                    "dibekukan: inserted={inserted} skipped={skipped} "
+                    "frozen: inserted={inserted} skipped={skipped} "
                     "replay={replay} db={db}".format(**freeze_info)
                 )
         return 0

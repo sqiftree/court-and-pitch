@@ -113,7 +113,7 @@ class ObserveCompletedTest(unittest.TestCase):
         first = completed("c1", 10, 19, "A", "B", 1, 0)
         second = completed("c1", 10, 19, "A", "B", 2, 0)
 
-        with self.assertRaisesRegex(ForecastError, "konflik|conflict"):
+        with self.assertRaisesRegex(ForecastError, "conflicting"):
             observe_completed([first, second], as_of=AS_OF)
 
     def test_future_kickoff_history_is_rejected(self):
@@ -134,14 +134,14 @@ class ForecastUpcomingTest(unittest.TestCase):
             Fixture("u1", datetime(2025, 8, 29, 19, 0, tzinfo=TZ), "Alpha", "Beta", 0, 0)
         )
 
-        with self.assertRaisesRegex(ForecastError, "future|masa depan"):
+        with self.assertRaisesRegex(ForecastError, "in the future"):
             forecast_upcoming(history, [past], as_of=AS_OF)
 
     def test_kickoff_equal_to_as_of_is_rejected(self):
         history = sample_history()
         at_cutoff = FixtureObservation(Fixture("u1", AS_OF, "Alpha", "Beta", 0, 0))
 
-        with self.assertRaisesRegex(ForecastError, "future|masa depan"):
+        with self.assertRaisesRegex(ForecastError, "in the future"):
             forecast_upcoming(history, [at_cutoff], as_of=AS_OF)
 
     def test_probabilities_match_hand_computation(self):
@@ -174,7 +174,7 @@ class ForecastUpcomingTest(unittest.TestCase):
         self.assertEqual(forecast.items[0].probs, forecast.items[1].probs)
 
     def test_rejects_duplicate_upcoming_ids(self):
-        with self.assertRaisesRegex(ForecastError, "duplikat|duplicate"):
+        with self.assertRaisesRegex(ForecastError, "duplicate"):
             forecast_upcoming(
                 sample_history(),
                 [upcoming("u1", 5, 19, "A", "B"), upcoming("u1", 6, 19, "C", "D")],
@@ -183,7 +183,7 @@ class ForecastUpcomingTest(unittest.TestCase):
 
     def test_rejects_completed_fixture_in_upcoming_list(self):
         bad = completed("c9", 20, 19, "A", "B", 1, 0)
-        with self.assertRaisesRegex(ForecastError, "future|masa depan"):
+        with self.assertRaisesRegex(ForecastError, "in the future"):
             forecast_upcoming(sample_history(), [bad], AS_OF)
 
     def test_as_of_must_be_aware(self):
@@ -206,7 +206,7 @@ class ForecastUpcomingTest(unittest.TestCase):
         payload = json.loads(json.dumps(forecast.to_payload()))
 
         self.assertEqual(payload["mode"], "synthetic")
-        # as_of dibekukan dalam UTC supaya instan yang sama selalu identik.
+        # as_of is frozen in UTC so that the same instant is always identical.
         self.assertEqual(payload["as_of"], "2025-09-01T05:00:00+00:00")
         self.assertEqual(payload["history"][0]["fixture_id"], "c1")
         self.assertTrue(all("observed_at" in row for row in payload["history"]))
@@ -273,7 +273,7 @@ class ForecastStoreTest(unittest.TestCase):
 
         with self._store() as store:
             store.freeze(forecast)
-            with self.assertRaisesRegex(StoreError, "immutable|imutabel|berbeda"):
+            with self.assertRaisesRegex(StoreError, "immutable"):
                 store.freeze(tampered)
 
     def test_load_prediction_returns_none_for_missing_key(self):
@@ -282,7 +282,7 @@ class ForecastStoreTest(unittest.TestCase):
 
 
 class FreezeCutoffTest(unittest.TestCase):
-    """Gerbang waktu bekukan: tepat waktu vs replay sintetis."""
+    """Freeze-time gate: on time versus synthetic replay."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -318,7 +318,7 @@ class FreezeCutoffTest(unittest.TestCase):
             kickoff = min(item.kickoff for item in forecast.items)
             with self.subTest(mode=mode), self._store() as store:
                 if mode == "real":
-                    with self.assertRaisesRegex(StoreError, "replay ditolak"):
+                    with self.assertRaisesRegex(StoreError, "replay rejected"):
                         store.freeze(forecast, frozen_at=kickoff)
                     self.assertIsNone(store.load_run(forecast.snapshot_hash))
                 else:
@@ -337,7 +337,7 @@ class FreezeCutoffTest(unittest.TestCase):
     def test_real_mode_after_kickoff_is_rejected(self):
         forecast = self._forecast(mode="real")
         with self._store() as store:
-            with self.assertRaisesRegex(StoreError, "replay ditolak"):
+            with self.assertRaisesRegex(StoreError, "replay rejected"):
                 store.freeze(forecast, frozen_at="2025-09-06T00:00:00+07:00")
             self.assertIsNone(store.load_run(forecast.snapshot_hash))
 

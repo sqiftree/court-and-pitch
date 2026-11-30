@@ -1,16 +1,16 @@
-"""Penyimpanan hasil prakiraan yang beku dan idempoten.
+"""Frozen, idempotent storage for forecast results.
 
-``ForecastStore.freeze`` menulis satu snapshot prakiraan ke SQLite. Memanggil
-fungsi itu lagi dengan snapshot yang sama tidak menambah baris dan tidak
-mengubah isi baris lama. Baris yang sudah masuk dilindungi trigger SQLite,
-sehingga ``UPDATE`` dan ``DELETE`` gagal di level basis data, bukan hanya di
-lapisan Python.
+``ForecastStore.freeze`` writes a single forecast snapshot to SQLite.
+Calling it again with the same snapshot adds no rows and changes no
+existing rows. Rows that are already stored are protected by SQLite
+triggers, so ``UPDATE`` and ``DELETE`` fail at the database level, not
+just in the Python layer.
 
-Selain itu ``freeze`` menjaga urutan waktu. Snapshot hanya sah dibekukan
-sebelum kickoff pertama; pembekuan setelah kickoff adalah *replay*, ditandai
-``replay = 1`` pada baris run dan hanya diizinkan untuk data ``synthetic``.
-Snapshot dengan mode ``real`` yang dibekukan terlambat ditolak, dan ``as_of``
-yang lebih baru daripada waktu bekukan juga ditolak.
+``freeze`` also enforces time ordering. A snapshot may only be frozen
+before the first kickoff; freezing after kickoff is a *replay*, flagged
+with ``replay = 1`` on the run row and allowed only for ``synthetic``
+data. A snapshot in ``real`` mode that is frozen late is rejected, and an
+``as_of`` later than the freeze time is rejected too.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from courtpitch.forecast import MODE_SYNTHETIC, Forecast, iso_utc
 
 
 class StoreError(RuntimeError):
-    """Snapshot tidak dapat dibekukan tanpa melanggar imutabilitas."""
+    """Raised when a snapshot cannot be frozen without breaking immutability."""
 
 
 @dataclass(frozen=True)
@@ -99,7 +99,7 @@ def _now() -> datetime:
 
 
 def _instant(value: Union[str, datetime], label: str) -> datetime:
-    """Baca satu instan dan normalkan ke UTC; tolak nilai tanpa offset."""
+    """Read one instant and normalize it to UTC; reject values without an offset."""
 
     if isinstance(value, datetime):
         parsed = value
@@ -116,12 +116,12 @@ def _instant(value: Union[str, datetime], label: str) -> datetime:
 
 
 def _freeze_order(forecast: Forecast, frozen_at: datetime) -> bool:
-    """Validasi urutan waktu dan kembalikan tanda ``replay``."""
+    """Validate time ordering and return the ``replay`` flag."""
 
     if forecast.as_of > frozen_at:
         raise StoreError(
-            "as_of {} lebih baru daripada waktu bekukan {}; cutoff tidak boleh "
-            "berada di masa depan pembekuan".format(
+            "as_of {} is later than the freeze time {}; the cutoff must not "
+            "lie in the future of the freeze".format(
                 iso_utc(forecast.as_of), iso_utc(frozen_at)
             )
         )
@@ -135,8 +135,8 @@ def _freeze_order(forecast: Forecast, frozen_at: datetime) -> bool:
 
     if forecast.mode != MODE_SYNTHETIC:
         raise StoreError(
-            "replay ditolak: mode {!r} dibekukan pada {} saat atau setelah kickoff pertama "
-            "{}; hanya data synthetic yang boleh di-replay".format(
+            "replay rejected: mode {!r} was frozen at {} at or after the first kickoff "
+            "{}; only synthetic data may be replayed".format(
                 forecast.mode, iso_utc(frozen_at), iso_utc(earliest)
             )
         )
@@ -144,7 +144,7 @@ def _freeze_order(forecast: Forecast, frozen_at: datetime) -> bool:
 
 
 class ForecastStore:
-    """Koneksi SQLite berumur pendek untuk hasil prakiraan."""
+    """Short-lived SQLite connection for forecast results."""
 
     def __init__(self, path: Union[str, Path]):
         self.path = Path(path)
@@ -176,7 +176,7 @@ class ForecastStore:
     @property
     def connection(self) -> sqlite3.Connection:
         if self._connection is None:
-            raise StoreError("ForecastStore harus dipakai di dalam blok with")
+            raise StoreError("ForecastStore must be used inside a with block")
         return self._connection
 
     def freeze(
@@ -185,15 +185,15 @@ class ForecastStore:
         *,
         frozen_at: Optional[Union[str, datetime]] = None,
     ) -> FreezeResult:
-        """Simpan snapshot secara atomik dan idempoten.
+        """Store the snapshot atomically and idempotently.
 
-        ``frozen_at`` default adalah jam dinding UTC. Nilai itu dapat diinjeksi
-        pada pengujian, tetapi tetap divalidasi terhadap ``as_of`` dan kickoff
-        pertama supaya replay tidak menyamar sebagai prakiraan tepat waktu.
+        ``frozen_at`` defaults to the UTC wall clock. Tests can inject that
+        value, but it is still validated against ``as_of`` and the first
+        kickoff, so a replay cannot pass itself off as an on-time forecast.
         """
 
         if not isinstance(forecast, Forecast):
-            raise StoreError("freeze membutuhkan objek Forecast")
+            raise StoreError("freeze requires a Forecast object")
 
         connection = self.connection
         payload = _canonical(forecast.to_payload())
@@ -213,15 +213,15 @@ class ForecastStore:
             if run is not None:
                 if run["payload"] != payload:
                     raise StoreError(
-                        "snapshot_hash yang sama memiliki isi berbeda (immutable)"
+                        "the same snapshot_hash has different content (immutable)"
                     )
                 stored_replay = bool(run["replay"])
                 if stored_replay and not replay:
                     raise StoreError(
-                        "snapshot sudah dibekukan sebagai replay; status replay "
-                        "tidak boleh diturunkan"
+                        "snapshot was already frozen as a replay; the replay flag "
+                        "cannot be downgraded"
                     )
-                # Status tersimpan yang menang: freeze pertama menentukan asalnya.
+                # The stored status wins: the first freeze determines its origin.
                 replay = stored_replay
             else:
                 connection.execute(
@@ -258,8 +258,8 @@ class ForecastStore:
                     )
                     if not same:
                         raise StoreError(
-                            f"{item.prediction_id}: prediksi sudah dibekukan dengan "
-                            "isi berbeda (immutable)"
+                            f"{item.prediction_id}: prediction is already frozen with "
+                            "different content (immutable)"
                         )
                     skipped += 1
                 else:

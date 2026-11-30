@@ -1,14 +1,14 @@
-"""Forecast laga mendatang secara offline dari riwayat yang sudah diamati.
+"""Forecast upcoming matches offline from the history already observed.
 
-Modul ini menjaga tiga gerbang kebocoran data:
+This module enforces three data-leakage gates:
 
-1. ``as_of`` wajib eksplisit dan sadar zona waktu.
-2. Riwayat hanya boleh berisi laga yang sudah selesai dan punya
-   ``observed_at`` (kapan hasil itu benar-benar diketahui), dengan
+1. ``as_of`` is required and must be timezone-aware.
+2. History may only contain fixtures that have finished and carry
+   ``observed_at`` (when the result actually became known), with
    ``observed_at <= as_of``.
-3. Setiap laga yang diprakirakan wajib punya kickoff setelah ``as_of``.
+3. Every forecast fixture must kick off after ``as_of``.
 
-Semua fungsi memakai standard library dan tidak melakukan akses jaringan.
+All functions use only the standard library and make no network access.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ MODE_REAL = "real"
 
 
 class ForecastError(ValueError):
-    """Input prakiraan tidak dapat dipercaya apa adanya."""
+    """Forecast input cannot be trusted as-is."""
 
 
 def _require_aware(value: Any, label: str) -> datetime:
@@ -42,12 +42,12 @@ def _require_aware(value: Any, label: str) -> datetime:
 
 
 def parse_as_of(value: Union[str, datetime]) -> datetime:
-    """Parse ``as_of``, tolak nilai tanpa offset, lalu normalkan ke UTC.
+    """Parse ``as_of``, reject values without an offset, then normalize to UTC.
 
-    Normalisasi ke UTC penting: ``12:00+07:00`` dan ``05:00+00:00`` adalah
-    instan yang sama dan harus menghasilkan cutoff, hash, serta kunci prediksi
-    yang sama. Tanpa ini, snapshot yang sama bisa dibekukan dua kali dengan
-    offset berbeda.
+    Normalizing to UTC matters: ``12:00+07:00`` and ``05:00+00:00`` are the
+    same instant and must produce the same cutoff, hash and prediction keys.
+    Without this, the same snapshot could be frozen twice under different
+    offsets.
     """
 
     if isinstance(value, datetime):
@@ -62,7 +62,7 @@ def parse_as_of(value: Union[str, datetime]) -> datetime:
 
 
 def iso_utc(value: datetime) -> str:
-    """Representasi kanonik satu instan, selalu dalam UTC."""
+    """Canonical representation of one instant, always in UTC."""
 
     return _require_aware(value, "timestamp").astimezone(timezone.utc).isoformat()
 
@@ -81,10 +81,10 @@ def _observed_iso(observation: "FixtureObservation") -> str:
 
 @dataclass(frozen=True)
 class FixtureObservation:
-    """Laga beserta waktu hasilnya diamati.
+    """A fixture together with the time its result was observed.
 
-    ``observed_at`` bernilai ``None`` untuk laga yang belum selesai. Objek
-    seperti ini tidak boleh masuk ke riwayat.
+    ``observed_at`` is ``None`` for fixtures that have not finished. Such
+    objects must never enter history.
     """
 
     fixture: Fixture
@@ -159,13 +159,13 @@ class ForecastRequest:
 def observe_completed(
     observations: Iterable[FixtureObservation], *, as_of: datetime
 ) -> List[FixtureObservation]:
-    """Saring riwayat yang sah pada ``as_of``.
+    """Filter the history that is valid at ``as_of``.
 
-    - laga selesai tanpa ``observed_at`` ditolak,
-    - observasi setelah ``as_of`` dibuang,
-    - observasi sebelum kickoff atau konflik hasil ditolak,
-    - duplikat identik menjadi no-op,
-    - keluaran diurutkan kronologis.
+    - finished fixtures without ``observed_at`` are rejected,
+    - observations after ``as_of`` are dropped,
+    - observations before kickoff or with conflicting results are rejected,
+    - identical duplicates are a no-op,
+    - output is sorted chronologically.
     """
 
     cutoff = _require_aware(as_of, "as_of")
@@ -216,8 +216,7 @@ def observe_completed(
             if same_fixture and same_observation:
                 continue
             raise ForecastError(
-                f"{fixture.fixture_id}: konflik observasi duplikat "
-                f"(conflict on duplicate fixture_id)"
+                f"{fixture.fixture_id}: conflicting duplicate observation"
             )
         selected[fixture.fixture_id] = observation
 
@@ -308,7 +307,7 @@ def forecast_upcoming(
     window: Optional[int] = None,
     mode: str = "synthetic",
 ) -> Forecast:
-    """Hitung probabilitas H/D/A untuk laga yang kickoff setelah ``as_of``."""
+    """Compute H/D/A probabilities for fixtures kicking off after ``as_of``."""
 
     cutoff = parse_as_of(as_of)
     _validate_parameters(alpha, window)
@@ -342,14 +341,14 @@ def forecast_upcoming(
         if fixture.home == fixture.away:
             raise ForecastError(f"{fixture.fixture_id}: home and away are the same team")
         if fixture.fixture_id in seen_ids:
-            raise ForecastError(f"{fixture.fixture_id}: fixture_id duplikat")
+            raise ForecastError(f"{fixture.fixture_id}: duplicate fixture_id")
         seen_ids.add(fixture.fixture_id)
 
     history_ids = {observation.fixture.fixture_id for observation in frozen_history}
     overlap = history_ids & seen_ids
     if overlap:
         raise ForecastError(
-            f"fixture_id muncul di riwayat dan daftar mendatang: {sorted(overlap)[0]}"
+            f"fixture_id appears in both history and upcoming: {sorted(overlap)[0]}"
         )
 
     request = ForecastRequest(
@@ -479,9 +478,9 @@ def _read_json(path: Union[str, Path]) -> Any:
 def load_forecast_request(
     path: Union[str, Path], *, as_of: Union[str, datetime, None] = None
 ) -> ForecastRequest:
-    """Muat permintaan JSON offline dan validasi bentuknya.
+    """Load an offline JSON request and validate its shape.
 
-    Bentuk minimal::
+    Minimal shape::
 
         {
           "as_of": "2025-09-01T12:00:00+07:00",
@@ -491,8 +490,8 @@ def load_forecast_request(
           "upcoming": [{"fixture_id": ..., "kickoff": ..., "home": ..., "away": ...}]
         }
 
-    ``as_of`` boleh diberikan lewat argumen CLI. Jika keduanya ada, nilainya
-    harus menunjuk waktu yang sama.
+    ``as_of`` may be supplied through the CLI argument. If both are present,
+    they must point at the same instant.
     """
 
     payload = _read_json(path)
@@ -554,17 +553,17 @@ def load_forecast_request(
 
 
 def render_text(forecast: Forecast) -> str:
-    """Render ringkas untuk manusia, tanpa karakter em dash."""
+    """Render a compact human-readable summary, with no em dashes."""
 
     lines = [
         f"as_of: {_iso(forecast.as_of)}",
         f"snapshot: {forecast.snapshot_hash}",
-        f"riwayat selesai: {len(forecast.history)} laga",
+        f"completed history: {len(forecast.history)} fixtures",
         f"mode: {forecast.mode}",
     ]
     for item in forecast.items:
         lines.append(
-            "prediksi {fixture} {kickoff} {home} vs {away}: "
+            "prediction {fixture} {kickoff} {home} vs {away}: "
             "H={H:.4f} D={D:.4f} A={A:.4f} (n={n})".format(
                 fixture=item.fixture_id,
                 kickoff=_iso(item.kickoff),
@@ -577,5 +576,5 @@ def render_text(forecast: Forecast) -> str:
             )
         )
     if not forecast.items:
-        lines.append("tidak ada laga mendatang")
+        lines.append("no upcoming fixtures")
     return "\n".join(lines)

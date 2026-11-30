@@ -1,24 +1,24 @@
-# Katalog sumber dan pilot Liga Inggris
+# Source catalog and English league pilot
 
-## Keputusan awal
+## Initial decisions
 
-Pakai hasil liga untuk baseline dan data aksi untuk eksperimen pemain. Jangan gabungkan dua sumber hanya berdasarkan nama tim: periksa kompetisi, musim, tanggal, identitas pemain dan irisan laga. [Pilot prediksi Opta dan analisis UEFA](WEB-PILOT.md) tetap terpisah dari data latih.
+Use league results for the baseline and event data for player experiments. Do not join two sources based only on team names: check competition, season, date, player identity, and the overlap of matches. The [Opta prediction pilot and UEFA analysis](WEB-PILOT.md) stay separate from the training data.
 
-## Repo rujukan
+## Reference repos
 
-* **openfootball/football.json**: skor untuk baseline; lisensi repo CC0-1.0.[1] Pilot menggunakan [berkas versi tetap](https://raw.githubusercontent.com/openfootball/football.json/e6744429ee395bc86f247348c6184bb08d4eb361/2023-24/en.1.json), SHA-256 `03e13eafbf78dfe00d7e89dd3bf6643986eb6e8fd86c7664aeb8c5bc0bed88d0`.
-* **StatsBomb Open Data**: JSON kompetisi, pertandingan, susunan pemain dan aksi dengan ID pertandingan.[2] Kandidat untuk tembakan dan tekanan dari laga terdahulu. Cek atribusi dan ketentuan data sebelum publikasi; jangan anggap semua musim tersedia penuh.
-* **socceraction**: implementasi SPADL, xT dan VAEP untuk menilai aksi pemain, kode MIT.[3] Model nilai aksi bukan prediktor hasil laga siap pakai. Fit penilai aksi hanya pada periode latih.
+* **openfootball/football.json**: scores for the baseline; repo license CC0-1.0.[1] The pilot uses a [fixed-version file](https://raw.githubusercontent.com/openfootball/football.json/e6744429ee395bc86f247348c6184bb08d4eb361/2023-24/en.1.json), SHA-256 `03e13eafbf78dfe00d7e89dd3bf6643986eb6e8fd86c7664aeb8c5bc0bed88d0`.
+* **StatsBomb Open Data**: JSON for competitions, matches, lineups, and events with match IDs.[2] A candidate for shots and pressures from previous matches. Check attribution and data terms before publishing; do not assume every season is fully available.
+* **socceraction**: SPADL, xT, and VAEP implementations for valuing player actions, MIT-licensed code.[3] An action-value model is not a ready-made match outcome predictor. Fit action valuers only on the training period.
 
-## Pilihan Kaggle
+## Kaggle options
 
-* **European Soccer Database**: liga utama 11 negara, musim 2008 sampai 2016, atribut FIFA, lineup dan hasil; sebagian pemain kosong.[4] Prioritas untuk eksperimen klub: mulai dari satu liga dan bandingkan pada laga yang sama. Rating bertanggal sebelum laga boleh diuji dengan jeda konservatif; tanpa bukti waktu pengumuman, jangan pakai XI aktual laga target. Izin sumber penyusun belum diaudit.
-* **International Football Results**: timnas putra sejak 1872, hasil dan pencetak gol, CC0. Skor dapat mencakup extra time tetapi tidak mencakup adu penalti.[5] Pisahkan dari model klub dan jangan pakai sebagai label 90 menit tanpa verifikasi durasi.
-* **NBA Games Data**: `games.csv` untuk laga dan `games_details.csv` untuk statistik pemain per laga.[6] Kandidat jalur NBA: estimasi menit dari penampilan sebelumnya, bukan menit aktual laga target. Periksa cakupan musim, menit kosong dan hak penggunaan sebelum impor.
+* **European Soccer Database**: top leagues in 11 countries, seasons 2008 through 2016, FIFA attributes, lineups, and results; some players are missing.[4] Priority for club experiments: start with one league and compare on the same matches. Ratings dated before a match may be tested with a conservative lag; without evidence of the announcement time, do not use the target match's actual XI. The source's licensing has not been audited.
+* **International Football Results**: men's national teams since 1872, results and scorers, CC0. Scores may include extra time but not penalty shootouts.[5] Keep separate from club models and do not use as 90-minute labels without verifying duration.
+* **NBA Games Data**: `games.csv` for matches and `games_details.csv` for per-game player statistics.[6] Candidate for the NBA track: estimate minutes from previous appearances, not the target match's actual minutes. Check season coverage, missing minutes, and usage rights before importing.
 
-## Hasil pilot yang dihitung
+## Computed pilot results
 
-EPL 2023/24: 380 laga; urutan hasil kandang/seri/tandang = 175/82/123. Untuk mereplikasi, urutkan berdasarkan tanggal dan mulai hitungan H/D/A dari (1,1,1). Setiap laga memakai probabilitas hitungan dibagi total; baru tambahkan seluruh hasil tanggal itu setelah semua laga tanggal tersebut dinilai. Rata-rata −ln(p hasil aktual) = **1.0667**, dibanding **1.0986** untuk peluang rata. Lebih kecil lebih baik. Ini replay retrospektif satu musim, bukan prediksi beku atau bukti fitur pemain. Belum mengimpor Kaggle atau menyalin data mentah ke repo.
+EPL 2023/24: 380 matches; home/draw/away result counts = 175/82/123. To replicate, sort by date and start the H/D/A counts at (1,1,1). For each match, each outcome probability is its running count divided by the running total; add all results from that date only after every match on that date has been scored. Mean −ln(p of the actual result) = **1.0667**, compared with **1.0986** for uniform probabilities. Lower is better. This is a retrospective replay of one season, not a frozen forecast or evidence about player features. Kaggle has not been imported and no raw data has been copied into the repo.
 
 ## Sources
 

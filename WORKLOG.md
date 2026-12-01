@@ -37,3 +37,4 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - Writing is atomic and conservative: the builder refuses an output directory that holds anything other than `index.html`, and it keeps the frozen database separate from the published page.
 - The full suite passed all 123 tests, including 13 builder tests that compare the page against an independent forecast run. Browser checks at 1440x1000 and 390x844 found no horizontal overflow; screenshots are in `docs/screenshots/`.
 - Provenance was checked against the frozen database kept with `--audit-db`: probabilities 0.375, 0.25, 0.375; prediction `c3a02b97...`; snapshot `0b91a65d...`; cutoff 2025-09-01T05:00:00+00:00; schedule revision 1; the page, CLI payload and SQLite row agreed on every field.
+- [PR #6](https://github.com/sqiftree/court-and-pitch/pull/6) is open for review with the offline CI check passing. No deployment was added and nothing was merged.

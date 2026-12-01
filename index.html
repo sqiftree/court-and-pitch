@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="courtpitch-synthetic-match-report">
+<meta name="description" content="Synthetic match report with frozen home, draw and away probabilities.">
+<title>Alpha vs Gamma: synthetic match report</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #14201b;
+    --muted: #5b6b63;
+    --paper: #f5f7f4;
+    --card: #ffffff;
+    --line: #d9e2db;
+    --pitch: #1d6b45;
+    --pitch-soft: #e4f0e8;
+    --home: #1d6b45;
+    --draw: #8a7040;
+    --away: #37506b;
+    --warn-bg: #fff4df;
+    --warn-line: #d9a441;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .skip {
+    position: absolute;
+    left: -999px;
+    top: 0;
+    background: var(--ink);
+    color: #fff;
+    padding: 0.6rem 1rem;
+    z-index: 10;
+  }
+  .skip:focus { left: 0.75rem; top: 0.75rem; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; }
+  header.hero {
+    background: linear-gradient(160deg, #143d2c 0%, #1d6b45 62%, #2c7f55 100%);
+    color: #fff;
+    border-radius: 18px;
+    padding: 1.5rem 1.5rem 1.4rem;
+  }
+  .eyebrow {
+    display: inline-block;
+    font-size: 0.75rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 999px;
+    padding: 0.2rem 0.65rem;
+  }
+  h1 { font-size: clamp(1.55rem, 4.2vw, 2.3rem); line-height: 1.15; margin: 0.8rem 0 0.4rem; }
+  .fixture-meta { margin: 0; color: #d8ece1; }
+  .scoreline {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 0.9rem;
+    text-align: center;
+    margin: 1.4rem 0 0.2rem;
+  }
+  .team { font-size: clamp(1.1rem, 3.4vw, 1.45rem); font-weight: 650; text-align: center; }
+  .versus {
+    font-size: 0.78rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #c8e2d4;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 999px;
+    padding: 0.25rem 0.6rem;
+  }
+  .banner {
+    margin-top: 1rem;
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-line);
+    border-left: 6px solid var(--warn-line);
+    border-radius: 12px;
+    padding: 0.9rem 1rem;
+  }
+  .banner strong { display: block; margin-bottom: 0.2rem; }
+  .banner p { margin: 0; color: #4a3a16; }
+  .grid { display: grid; gap: 1rem; margin-top: 1rem; }
+  @media (min-width: 760px) {
+    .grid.two { grid-template-columns: 1.15fr 0.85fr; }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 1.15rem 1.15rem 1.25rem;
+    box-shadow: 0 1px 2px rgba(20, 32, 27, 0.04);
+  }
+  .card h2 { font-size: 1.02rem; letter-spacing: 0.01em; margin: 0 0 0.85rem; }
+  .card h2 .tag {
+    font-size: 0.7rem;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.1rem 0.5rem;
+    margin-left: 0.45rem;
+    vertical-align: 0.15em;
+  }
+  .card h3 { font-size: 0.92rem; margin: 1.2rem 0 0.45rem; }
+  .bars { margin: 0.2rem 0 0.6rem; }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 6.6rem 1fr 4.2rem;
+    align-items: center;
+    gap: 0.55rem;
+    margin: 0.45rem 0;
+  }
+  .bar-label { font-size: 0.88rem; color: var(--muted); }
+  .bar-track {
+    display: block;
+    height: 0.7rem;
+    background: #edf2ee;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar { display: block; height: 100%; border-radius: 999px; }
+  .bar-h { background: var(--home); }
+  .bar-d { background: var(--draw); }
+  .bar-a { background: var(--away); }
+  .bar-value { font-size: 0.85rem; text-align: right; }
+  .table-wrap { width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  caption {
+    text-align: left;
+    color: var(--muted);
+    font-size: 0.82rem;
+    padding-bottom: 0.45rem;
+  }
+  th, td { text-align: left; padding: 0.5rem 0.45rem; border-bottom: 1px solid #e8eee9; vertical-align: top; }
+  thead th {
+    font-size: 0.72rem;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+  tbody th { font-weight: 600; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  .code {
+    display: inline-block;
+    min-width: 1.35rem;
+    text-align: center;
+    font-size: 0.72rem;
+    background: var(--pitch-soft);
+    color: var(--pitch);
+    border-radius: 5px;
+    padding: 0 0.25rem;
+  }
+  dl.meta { margin: 0; }
+  dl.meta div {
+    display: grid;
+    grid-template-columns: 8.5rem 1fr;
+    gap: 0.5rem;
+    padding: 0.42rem 0;
+    border-bottom: 1px solid #eef3ef;
+  }
+  dl.meta div:last-child { border-bottom: 0; }
+  dt { color: var(--muted); font-size: 0.82rem; }
+  dd { margin: 0; min-width: 0; overflow-wrap: normal; font-size: 0.82rem; }
+  dd .hash { overflow-wrap: anywhere; }
+  .pill {
+    display: inline-block;
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border-radius: 999px;
+    padding: 0.12rem 0.55rem;
+    background: var(--pitch-soft);
+    color: var(--pitch);
+    border: 1px solid #bcd8c6;
+  }
+  .pill.warn { background: var(--warn-bg); color: #7a5410; border-color: #e6c98b; }
+  ul.plain { margin: 0.2rem 0 0; padding-left: 1.1rem; font-size: 0.87rem; }
+  ul.plain li { margin: 0.3rem 0; }
+  .cmd {
+    margin: 0.35rem 0 0;
+    background: #101a15;
+    color: #e7f1ea;
+    border-radius: 10px;
+    padding: 0.7rem 0.8rem;
+    font-size: 0.78rem;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .muted { color: var(--muted); }
+  footer { margin-top: 1.4rem; color: var(--muted); font-size: 0.8rem; }
+  a { color: var(--pitch); }
+  :focus-visible { outline: 3px solid #2f8f61; outline-offset: 2px; }
+  @media (max-width: 720px) {
+    .wrap { padding: 0.75rem 0.75rem 2rem; }
+    header.hero { border-radius: 14px; padding: 1.15rem 1rem 1.05rem; }
+    .card { padding: 1rem 0.9rem 1.05rem; border-radius: 13px; }
+    .scoreline { gap: 0.55rem; }
+    .versus { font-size: 0.68rem; }
+    .bar-row { grid-template-columns: 4.6rem 1fr 3.5rem; gap: 0.4rem; }
+    .bar-label { font-size: 0.8rem; }
+    dl.meta div { grid-template-columns: 1fr; gap: 0.1rem; }
+    table { font-size: 0.82rem; }
+    th, td { padding: 0.42rem 0.3rem; }
+    .prob-table caption { font-size: 0.74rem; }
+    .prob-table th,
+    .prob-table td { padding: 0.4rem 0.25rem; font-size: 0.76rem; }
+    .prob-table .code { min-width: 1.1rem; font-size: 0.66rem; padding: 0 0.2rem; }
+    .history-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .history-table tbody tr {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0.15rem 0.6rem;
+      padding: 0.6rem 0;
+      border-bottom: 1px solid #e8eee9;
+    }
+    .history-table tbody th,
+    .history-table tbody td { border: 0; padding: 0; }
+    .history-table tbody th {
+      grid-column: 1 / -1;
+      font-size: 0.75rem;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    .history-table tbody td:nth-child(2) { grid-column: 1; font-weight: 600; }
+    .history-table tbody td:nth-child(3) { grid-column: 2; text-align: right; }
+    .history-table tbody td:nth-child(4),
+    .history-table tbody td:nth-child(5) {
+      grid-column: 1 / -1;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .history-table tbody td:nth-child(4)::before { content: "Kickoff "; }
+    .history-table tbody td:nth-child(5)::before { content: "Observed "; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the report</a>
+<div class="wrap">
+  <header class="hero">
+    <span class="eyebrow">Synthetic data</span>
+    <h1>Alpha vs Gamma</h1>
+    <p class="fixture-meta">Fixture <span class="mono">SYN-UP-U1</span> &middot; kickoff Sat 06 Sep 2025, 12:00 (UTC+00:00)</p>
+    <div class="scoreline" aria-hidden="true">
+      <span class="team">Alpha</span>
+      <span class="versus">vs</span>
+      <span class="team away">Gamma</span>
+    </div>
+  </header>
+
+  <section class="banner" data-run-status="synthetic-replay" aria-labelledby="status-heading">
+    <strong id="status-heading"><span class="pill warn">Synthetic replay</span></strong>
+    <p>Frozen at 2026-12-01T02:48:55.544926+00:00, which is after kickoff, so this is a synthetic replay and not an on-time forecast.</p>
+  </section>
+
+  <main id="main">
+    <div class="grid two">
+      <section class="card" aria-labelledby="prob-heading">
+        <h2 id="prob-heading">Match probabilities <span class="tag">frozen</span></h2>
+        <div class="bars" role="img" aria-label="Home win 37.50%, draw 25.00%, away win 37.50%">
+          <div class="bar-row"><span class="bar-label">Alpha win</span><span class="bar-track"><span class="bar bar-h" style="width:37.50%"></span></span><span class="bar-value mono">37.50%</span></div>
+<div class="bar-row"><span class="bar-label">Draw</span><span class="bar-track"><span class="bar bar-d" style="width:25.00%"></span></span><span class="bar-value mono">25.00%</span></div>
+<div class="bar-row"><span class="bar-label">Gamma win</span><span class="bar-track"><span class="bar bar-a" style="width:37.50%"></span></span><span class="bar-value mono">37.50%</span></div>
+        </div>
+        <div class="table-wrap">
+        <table class="prob-table">
+          <caption>Home, draw and away probabilities stored with this prediction.</caption>
+          <thead>
+            <tr><th scope="col">Outcome</th><th scope="col" class="num">Share</th><th scope="col" class="num">Stored value</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row"><span class="code">H</span> Alpha win</th><td class="num">37.50%</td><td class="num mono">0.375</td></tr>
+<tr><th scope="row"><span class="code">D</span> Draw</th><td class="num">25.00%</td><td class="num mono">0.250</td></tr>
+<tr><th scope="row"><span class="code">A</span> Gamma win</th><td class="num">37.50%</td><td class="num mono">0.375</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p class="muted" style="font-size:0.8rem;margin:0.75rem 0 0;">Computed from 5 completed fixtures with Laplace smoothing. This is a baseline frequency model, not a claim about form, injuries or lineups.</p>
+      </section>
+
+      <section class="card" aria-labelledby="run-heading">
+        <h2 id="run-heading">Snapshot provenance</h2>
+        <dl class="meta">
+          <div><dt>Mode</dt><dd><span class="pill">synthetic</span></dd></div>
+          <div><dt>Cutoff (UTC)</dt><dd class="mono">2025-09-01 05:00:00+00:00</dd></div>
+          <div><dt>Frozen at (UTC)</dt><dd class="mono">2026-12-01 02:48:55.544926+00:00</dd></div>
+          <div><dt>Snapshot hash</dt><dd class="mono"><span class="hash">0b91a65db898749a5e630fa03a2ec9a0eb62caf75c9e405d9f7a3cbaf84f6e6c</span></dd></div>
+          <div><dt>Prediction ID</dt><dd class="mono"><span class="hash">c3a02b974b4aab3a790df07c919f16fafbea5d673c3c1db213172f84cc5cb8dd</span></dd></div>
+          <div><dt>Fixture revision</dt><dd class="mono">1 (scheduled)</dd></div>
+          <div><dt>Linked kickoff</dt><dd class="mono">2025-09-06 12:00:00.000000+00:00</dd></div>
+        </dl>
+        <h3>Schedule history</h3>
+        <ul class="plain"><li><span class="mono">revision 2</span>, postponed, first seen 2025-09-03 03:00:00.000000+00:00: not linked: first seen after the cutoff</li></ul>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:1rem;" aria-labelledby="history-heading">
+      <h2 id="history-heading">History used at the cutoff</h2>
+      <div class="table-wrap">
+      <table class="history-table">
+        <caption>Only results observed at or before the cutoff enter the probabilities.</caption>
+        <thead>
+          <tr><th scope="col">Fixture</th><th scope="col">Match</th><th scope="col" class="num">Score</th><th scope="col">Kickoff</th><th scope="col">Observed</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row" class="mono">SYN-UP-H1</th><td>Alpha vs Beta</td><td class="num mono">2-0</td><td>2025-08-03T12:00:00+00:00</td><td>2025-08-03T14:00:00+00:00</td></tr>
+<tr><th scope="row" class="mono">SYN-UP-H2</th><td>Gamma vs Delta</td><td class="num mono">1-1</td><td>2025-08-05T12:00:00+00:00</td><td>2025-08-05T14:00:00+00:00</td></tr>
+<tr><th scope="row" class="mono">SYN-UP-H3</th><td>Delta vs Alpha</td><td class="num mono">0-3</td><td>2025-08-09T12:00:00+00:00</td><td>2025-08-09T14:00:00+00:00</td></tr>
+<tr><th scope="row" class="mono">SYN-UP-H4</th><td>Beta vs Gamma</td><td class="num mono">2-1</td><td>2025-08-12T12:00:00+00:00</td><td>2025-08-12T14:00:00+00:00</td></tr>
+<tr><th scope="row" class="mono">SYN-UP-H5</th><td>Gamma vs Alpha</td><td class="num mono">1-2</td><td>2025-08-16T12:00:00+00:00</td><td>2025-08-16T14:00:00+00:00</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <h3>Excluded from history</h3><ul class="plain"><li><span class="mono">SYN-UP-H6</span> (2025-08-20T19:00:00+07:00): observed after the cutoff (2025-09-02T09:00:00+07:00)</li></ul>
+    </section>
+
+    <section class="card" style="margin-top:1rem;" aria-labelledby="trace-heading">
+      <h2 id="trace-heading">Reproduce and verify</h2>
+      <dl class="meta">
+        <div><dt>Request file</dt><dd class="mono">data/synthetic_upcoming.json</dd></div>
+        <div><dt>Request SHA-256</dt><dd class="mono"><span class="hash">a0b3b47ec23264a59b597ef751017686882606fa1a55d10331819e7c985cee55</span></dd></div>
+        <div><dt>Schedule file</dt><dd class="mono">data/synthetic_schedule.json</dd></div>
+        <div><dt>Schedule SHA-256</dt><dd class="mono"><span class="hash">c58c8d89935223970d9a06530f75723037511756266a86b1cf9c69b1937b60f6</span></dd></div>
+        <div><dt>Generated at</dt><dd class="mono">2026-12-01 02:48:55+00:00</dd></div>
+      </dl>
+      <h3>Forecast command</h3>
+      <pre class="cmd">python3 run_forecast.py --input data/synthetic_upcoming.json \
+  --as-of 2025-09-01T05:00:00+00:00 --db frozen.sqlite \
+  --schedule data/synthetic_schedule.json --json</pre>
+      <h3>Report command</h3>
+      <pre class="cmd">python3 build_demo.py --output-dir build/report --fixture SYN-UP-U1</pre>
+      <p class="muted" style="font-size:0.8rem;margin:0.7rem 0 0;">The builder calls the forecast CLI, reads the frozen SQLite row, and fails if the two disagree. Inputs are sample data; hashes identify the exact bytes used.</p>
+    </section>
+
+    <footer>
+      <p>Generated by <span class="mono">build_demo.py</span> from synthetic sample data. This page is a static artifact: it contains no database and no third-party asset.</p>
+    </footer>
+  </main>
+</div>
+<script type="application/json" id="report-data">
+{
+  "marker": "courtpitch-synthetic-match-report",
+  "generated_at": "2026-12-01T02:48:55+00:00",
+  "fixture": {
+    "fixture_id": "SYN-UP-U1",
+    "kickoff": "2025-09-06T12:00:00+00:00",
+    "home": "Alpha",
+    "away": "Gamma"
+  },
+  "prediction": {
+    "prediction_id": "c3a02b974b4aab3a790df07c919f16fafbea5d673c3c1db213172f84cc5cb8dd",
+    "probs": {
+      "A": 0.375,
+      "D": 0.25,
+      "H": 0.375
+    },
+    "history_size": 5
+  },
+  "run": {
+    "snapshot_hash": "0b91a65db898749a5e630fa03a2ec9a0eb62caf75c9e405d9f7a3cbaf84f6e6c",
+    "mode": "synthetic",
+    "as_of": "2025-09-01T05:00:00+00:00",
+    "frozen_at": "2026-12-01T02:48:55.544926+00:00",
+    "replay": true,
+    "status_note": "Frozen at 2026-12-01T02:48:55.544926+00:00, which is after kickoff, so this is a synthetic replay and not an on-time forecast."
+  },
+  "schedule": {
+    "revision": 1,
+    "status": "scheduled",
+    "kickoff": "2025-09-06T12:00:00.000000+00:00",
+    "first_seen_at": "2025-08-25T02:00:00.000000+00:00",
+    "later_revisions": [
+      {
+        "revision": 2,
+        "status": "postponed",
+        "kickoff": null,
+        "first_seen_at": "2025-09-03T03:00:00.000000+00:00",
+        "reason": "not linked: first seen after the cutoff"
+      }
+    ]
+  },
+  "history": {
+    "used": [
+      {
+        "fixture_id": "SYN-UP-H1",
+        "kickoff": "2025-08-03T12:00:00+00:00",
+        "home": "Alpha",
+        "away": "Beta",
+        "score": "2-0",
+        "observed_at": "2025-08-03T14:00:00+00:00"
+      },
+      {
+        "fixture_id": "SYN-UP-H2",
+        "kickoff": "2025-08-05T12:00:00+00:00",
+        "home": "Gamma",
+        "away": "Delta",
+        "score": "1-1",
+        "observed_at": "2025-08-05T14:00:00+00:00"
+      },
+      {
+        "fixture_id": "SYN-UP-H3",
+        "kickoff": "2025-08-09T12:00:00+00:00",
+        "home": "Delta",
+        "away": "Alpha",
+        "score": "0-3",
+        "observed_at": "2025-08-09T14:00:00+00:00"
+      },
+      {
+        "fixture_id": "SYN-UP-H4",
+        "kickoff": "2025-08-12T12:00:00+00:00",
+        "home": "Beta",
+        "away": "Gamma",
+        "score": "2-1",
+        "observed_at": "2025-08-12T14:00:00+00:00"
+      },
+      {
+        "fixture_id": "SYN-UP-H5",
+        "kickoff": "2025-08-16T12:00:00+00:00",
+        "home": "Gamma",
+        "away": "Alpha",
+        "score": "1-2",
+        "observed_at": "2025-08-16T14:00:00+00:00"
+      }
+    ],
+    "excluded": [
+      {
+        "fixture_id": "SYN-UP-H6",
+        "kickoff": "2025-08-20T19:00:00+07:00",
+        "observed_at": "2025-09-02T09:00:00+07:00",
+        "reason": "observed after the cutoff (2025-09-02T09:00:00+07:00)"
+      }
+    ]
+  },
+  "upcoming": [
+    {
+      "fixture_id": "SYN-UP-U1",
+      "kickoff": "2025-09-06T12:00:00+00:00",
+      "home": "Alpha",
+      "away": "Gamma"
+    }
+  ],
+  "inputs": {
+    "request": {
+      "path": "data/synthetic_upcoming.json",
+      "sha256": "a0b3b47ec23264a59b597ef751017686882606fa1a55d10331819e7c985cee55"
+    },
+    "schedule": {
+      "path": "data/synthetic_schedule.json",
+      "sha256": "c58c8d89935223970d9a06530f75723037511756266a86b1cf9c69b1937b60f6"
+    }
+  }
+}
+</script>
+</body>
+</html>

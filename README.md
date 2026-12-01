@@ -6,7 +6,7 @@
 
 Court and Pitch is an open-source lab for football analysts who want to know what a model could have predicted *before kickoff*. Estimate the probability of a home win, draw or away win, save the original forecast in SQLite, and compare it with the result later. The offline demo runs on the Python standard library.
 
-[Try the demo](#run-your-first-backtest) · [Freeze a forecast](docs/FORECAST.md) · [Reproduce the EPL experiment](docs/EPL_EXPERIMENT.md)
+[Try the demo](#run-your-first-backtest) · [Freeze a forecast](docs/FORECAST.md) · [Reproduce the EPL experiment](docs/EPL_EXPERIMENT.md) · [Preview deployment](docs/DEPLOY.md)
 
 ## What four seasons of Premier League data bought us
 

@@ -1,0 +1,23 @@
+[
+  {
+    "fixture_id": "SYN-UP-U1",
+    "revision": 1,
+    "first_seen_at": "2025-08-25T09:00:00+07:00",
+    "status": "scheduled",
+    "kickoff": "2025-09-06T19:00:00+07:00"
+  },
+  {
+    "fixture_id": "SYN-UP-U2",
+    "revision": 1,
+    "first_seen_at": "2025-08-26T09:00:00+07:00",
+    "status": "scheduled",
+    "kickoff": "2025-09-07T16:30:00+07:00"
+  },
+  {
+    "fixture_id": "SYN-UP-U1",
+    "revision": 2,
+    "first_seen_at": "2025-09-03T10:00:00+07:00",
+    "status": "postponed",
+    "kickoff": null
+  }
+]

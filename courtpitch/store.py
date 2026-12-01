@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 from courtpitch.forecast import MODE_SYNTHETIC, Forecast, iso_utc
+from courtpitch.schedule import import_schedule, schedule_at
 
 
 class StoreError(RuntimeError):
@@ -35,6 +36,8 @@ class FreezeResult:
     skipped: int
     prediction_ids: List[str]
     replay: bool = False
+    schedule_revisions: Mapping[str, int] = field(default_factory=dict)
+    schedule_imported: Optional[int] = None
 
 
 SCHEMA = """
@@ -58,7 +61,8 @@ CREATE TABLE IF NOT EXISTS predictions (
     away TEXT NOT NULL,
     probs TEXT NOT NULL,
     history_size INTEGER NOT NULL,
-    frozen_at TEXT NOT NULL
+    frozen_at TEXT NOT NULL,
+    fixture_revision INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS predictions_snapshot_idx
@@ -143,6 +147,59 @@ def _freeze_order(forecast: Forecast, frozen_at: datetime) -> bool:
     return True
 
 
+def _linked_revisions(
+    connection: sqlite3.Connection, forecast: Forecast
+) -> Dict[str, int]:
+    """Resolve the schedule revision visible at ``as_of`` for every prediction.
+
+    The cutoff lookup is what keeps later revisions out: a revision whose
+    ``first_seen_at`` is after the forecast cutoff is stored but never linked.
+    Resolving the kickoff as well ties the link to the exact schedule state the
+    forecast used, so a silently moved fixture cannot inherit an old link.
+    """
+
+    exists = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'synthetic_schedule'"
+    ).fetchone()
+    if exists is None:
+        raise StoreError(
+            "link_schedule requires an imported schedule ledger; import the "
+            "schedule feed into the same database first"
+        )
+
+    links: Dict[str, int] = {}
+    for item in forecast.items:
+        revision = schedule_at(connection, item.fixture_id, forecast.as_of)
+        if revision is None:
+            raise StoreError(
+                "{}: no schedule revision was known at {}; import the schedule "
+                "feed before linking".format(item.fixture_id, iso_utc(forecast.as_of))
+            )
+        if revision["status"] != "scheduled" or revision["kickoff"] is None:
+            raise StoreError(
+                "{}: schedule revision {} was {} at {}; a prediction cannot link "
+                "to a fixture without a confirmed kickoff".format(
+                    item.fixture_id,
+                    revision["revision"],
+                    revision["status"],
+                    iso_utc(forecast.as_of),
+                )
+            )
+        linked_kickoff = _instant(revision["kickoff"], "schedule kickoff")
+        if linked_kickoff != item.kickoff:
+            raise StoreError(
+                "{}: schedule revision {} kicks off at {} but the forecast says "
+                "{}; link the prediction to the revision it actually used".format(
+                    item.fixture_id,
+                    revision["revision"],
+                    iso_utc(linked_kickoff),
+                    iso_utc(item.kickoff),
+                )
+            )
+        links[item.fixture_id] = revision["revision"]
+    return links
+
+
 class ForecastStore:
     """Short-lived SQLite connection for forecast results."""
 
@@ -164,6 +221,19 @@ class ForecastStore:
             connection.execute(
                 "ALTER TABLE forecast_runs ADD COLUMN replay INTEGER NOT NULL DEFAULT 0"
             )
+        prediction_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(predictions)")
+        }
+        if "fixture_revision" not in prediction_columns:
+            # Databases written before schedule links keep their rows; the new
+            # column stays NULL and old predictions are never relinked.
+            connection.execute(
+                "ALTER TABLE predictions ADD COLUMN fixture_revision INTEGER"
+            )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS predictions_fixture_idx "
+            "ON predictions(fixture_id, fixture_revision)"
+        )
         self._connection = connection
         return self
 
@@ -184,28 +254,50 @@ class ForecastStore:
         forecast: Forecast,
         *,
         frozen_at: Optional[Union[str, datetime]] = None,
+        link_schedule: bool = False,
+        schedule_records: Optional[List[Mapping[str, Any]]] = None,
     ) -> FreezeResult:
         """Store the snapshot atomically and idempotently.
 
         ``frozen_at`` defaults to the UTC wall clock. Tests can inject that
         value, but it is still validated against ``as_of`` and the first
         kickoff, so a replay cannot pass itself off as an on-time forecast.
+
+        With ``link_schedule = True`` every prediction is joined to the newest
+        schedule revision that was known at ``as_of``. The join fails closed
+        when the ledger is missing, the fixture has no revision at the cutoff,
+        the revision is postponed, or its kickoff differs from the predicted
+        one. Predictions frozen without a link stay unlinked; frozen rows are
+        never updated later.
         """
 
         if not isinstance(forecast, Forecast):
             raise StoreError("freeze requires a Forecast object")
+
+        link_schedule = link_schedule or schedule_records is not None
+        if link_schedule and forecast.mode != MODE_SYNTHETIC:
+            raise StoreError("real forecasts cannot use the synthetic schedule")
 
         connection = self.connection
         payload = _canonical(forecast.to_payload())
         inserted = 0
         skipped = 0
         prediction_ids: List[str] = []
+        schedule_revisions: Dict[str, int] = {}
 
         connection.execute("BEGIN IMMEDIATE")
         try:
             frozen = _now() if frozen_at is None else _instant(frozen_at, "frozen_at")
             replay = _freeze_order(forecast, frozen)
             frozen_at = iso_utc(frozen)
+            imported = None
+            if schedule_records is not None:
+                try:
+                    imported = import_schedule(connection, schedule_records)
+                except ValueError as error:
+                    raise StoreError(str(error)) from error
+            if link_schedule:
+                schedule_revisions = _linked_revisions(connection, forecast)
             run = connection.execute(
                 "SELECT payload, replay FROM forecast_runs WHERE snapshot_hash = ?",
                 (forecast.snapshot_hash,),
@@ -261,13 +353,19 @@ class ForecastStore:
                             f"{item.prediction_id}: prediction is already frozen with "
                             "different content (immutable)"
                         )
+                    if existing["fixture_revision"] != schedule_revisions.get(item.fixture_id):
+                        raise StoreError(
+                            f"{item.prediction_id}: prediction is already frozen with a "
+                            "different schedule link (immutable); freeze a corrected "
+                            "forecast under a new cutoff instead"
+                        )
                     skipped += 1
                 else:
                     connection.execute(
                         "INSERT INTO predictions "
                         "(prediction_id, snapshot_hash, fixture_id, kickoff, home, away, "
-                        "probs, history_size, frozen_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "probs, history_size, frozen_at, fixture_revision) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             item.prediction_id,
                             forecast.snapshot_hash,
@@ -278,6 +376,7 @@ class ForecastStore:
                             _canonical(dict(item.probs)),
                             item.history_size,
                             frozen_at,
+                            schedule_revisions.get(item.fixture_id),
                         ),
                     )
                     inserted += 1
@@ -296,6 +395,8 @@ class ForecastStore:
             skipped=skipped,
             prediction_ids=prediction_ids,
             replay=replay,
+            schedule_revisions=schedule_revisions,
+            schedule_imported=imported,
         )
 
     def load_prediction(self, prediction_id: str) -> Optional[Dict[str, Any]]:
@@ -318,6 +419,7 @@ class ForecastStore:
             "away": row["away"],
             "probs": json.loads(row["probs"]),
             "history_size": row["history_size"],
+            "fixture_revision": row["fixture_revision"],
             "mode": row["mode"],
             "as_of": row["as_of"],
             "replay": bool(row["replay"]),

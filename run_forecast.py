@@ -24,6 +24,7 @@ from courtpitch.forecast import (
     load_forecast_request,
     render_text,
 )
+from courtpitch.schedule import load_schedule
 from courtpitch.store import ForecastStore, StoreError
 
 
@@ -68,6 +69,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Data mode label, for example synthetic. Defaults to the JSON value.",
     )
     parser.add_argument(
+        "--schedule",
+        default=None,
+        help=(
+            "JSON list of synthetic schedule revisions. Every prediction is "
+            "linked to the newest revision known at --as-of. Requires --db."
+        ),
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         dest="as_json",
@@ -81,6 +90,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        records = None
+        if args.schedule:
+            if not args.db:
+                raise ForecastError(
+                    "--schedule requires --db: schedule links are stored in the "
+                    "frozen ledger"
+                )
+            try:
+                records = load_schedule(args.schedule)
+            except ValueError as error:
+                raise ForecastError(str(error)) from error
+
         request = load_forecast_request(args.input, as_of=args.as_of)
         alpha = args.alpha if args.alpha is not None else request.alpha
         window = args.window if args.window is not None else request.window
@@ -98,7 +119,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         freeze_info = None
         if args.db:
             with ForecastStore(args.db) as store:
-                result = store.freeze(forecast)
+                result = store.freeze(forecast, schedule_records=records)
+                imported = result.schedule_imported
                 freeze_info = {
                     "db": args.db,
                     "inserted": result.inserted,
@@ -106,6 +128,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "prediction_ids": list(result.prediction_ids),
                     "replay": result.replay,
                 }
+                if imported is not None:
+                    freeze_info["schedule"] = {
+                        "file": args.schedule,
+                        "imported": imported,
+                        "revisions": dict(sorted(result.schedule_revisions.items())),
+                    }
 
         if args.as_json:
             payload = forecast.to_payload()
@@ -118,6 +146,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "frozen: inserted={inserted} skipped={skipped} "
                     "replay={replay} db={db}".format(**freeze_info)
                 )
+                if "schedule" in freeze_info:
+                    links = freeze_info["schedule"]
+                    print(
+                        "schedule: imported={imported} revisions={revisions}".format(
+                            imported=links["imported"],
+                            revisions=",".join(
+                                f"{fixture}={revision}"
+                                for fixture, revision in links["revisions"].items()
+                            ),
+                        )
+                    )
         return 0
     except (ForecastError, StoreError, OSError, sqlite3.Error) as error:
         print(f"error: {error}", file=sys.stderr)

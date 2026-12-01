@@ -1,5 +1,7 @@
 """Revision history for one synthetic fixture schedule feed."""
 
+import json
+
 from courtpitch.forecast import parse_as_of
 
 
@@ -60,3 +62,29 @@ def schedule_at(db, fixture_id, cutoff):
         FROM synthetic_schedule WHERE fixture_id = ? AND first_seen_at <= ?
         ORDER BY revision DESC LIMIT 1""", (fixture_id, _instant(cutoff))).fetchone()
     return dict(zip(FIELDS, row)) if row is not None else None
+
+
+def load_schedule(path):
+    """Read and validate a schedule feed file without opening a database.
+
+    Validation happens here so a malformed feed fails before any forecast is
+    frozen. The returned records are unchanged and can go straight into
+    :func:`import_schedule`.
+    """
+
+    with open(path, encoding="utf-8") as handle:
+        try:
+            data = json.load(handle)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{path}: not valid JSON: {error}") from error
+
+    if not isinstance(data, list):
+        raise ValueError(f"{path}: expected a JSON list of schedule revisions")
+    for index, record in enumerate(data):
+        if not isinstance(record, dict):
+            raise ValueError(f"{path}: item {index} is not an object")
+        try:
+            _row(record)
+        except ValueError as error:
+            raise ValueError(f"{path}: item {index}: {error}") from error
+    return data

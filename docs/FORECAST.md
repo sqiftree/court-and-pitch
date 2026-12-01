@@ -14,7 +14,9 @@ There is no network access and there are no credentials inside the input file.
 | `courtpitch/store.py` | Idempotent SQLite freezing and immutability triggers |
 | `run_forecast.py` | `argparse` CLI with exit code 0 or 2 |
 | `tests/test_forecast.py` | Unit tests and synthetic end-to-end tests |
+| `tests/test_provenance.py` | Schedule link tests, including the CLI path |
 | `data/synthetic_upcoming.json` | Synthetic example, all teams and scores are fictional |
+| `data/synthetic_schedule.json` | Synthetic schedule revisions used by the link example |
 | `docs/FORECAST.md` | This document |
 
 Existing files are unchanged.
@@ -36,6 +38,7 @@ Options:
 | `--input` | yes | Request JSON file |
 | `--as-of` | yes | Explicit cutoff, ISO 8601, must have an offset |
 | `--db` | no | Destination SQLite file for freezing |
+| `--schedule` | no | Schedule feed whose revisions are linked to each prediction, requires `--db` |
 | `--json` | no | Print JSON for agents instead of text |
 | `--alpha` | no | Laplace smoothing, default from JSON or 1.0 |
 | `--window` | no | Number of most recent matches to use |
@@ -148,6 +151,8 @@ The `--json` output contains:
   `prediction_id`
 - `freeze`, that is, `db`, `inserted`, `skipped`, `replay`, and `prediction_ids` if
   `--db` is provided
+- `freeze.schedule`, with `file`, `imported`, and the per-fixture `revisions`
+  map, if `--schedule` is provided
 
 All timestamps in the output (`as_of`, `kickoff`, `frozen_at`) are written in UTC
 with the `+00:00` suffix.
@@ -237,6 +242,66 @@ An older database without a `replay` column is migrated automatically when
 cannot be downgraded: re-freezing the same snapshot with an earlier `frozen_at`
 is rejected, while a later re-freeze still reports `replay` from the first row.
 
+## Schedule links
+
+Schedule links are available only in synthetic mode. The CLI commits the schedule batch and predictions together. If either step fails, correct the input and retry against the same database.
+
+The forecast CLI can attach each frozen prediction to the schedule revision that
+was already known at the cutoff. The revision comes from the synthetic schedule
+ledger in `courtpitch/schedule.py`; the link is stored as
+`predictions.fixture_revision`.
+
+```bash
+python3 run_forecast.py \
+  --input data/synthetic_upcoming.json \
+  --as-of 2025-09-01T12:00:00+07:00 \
+  --db /tmp/courtpitch-forecast.sqlite \
+  --schedule data/synthetic_schedule.json
+```
+
+Rules enforced:
+
+1. The lookup uses `first_seen_at <= as_of`. A revision first seen after the
+   cutoff is imported for later use but never linked, so a postponement published
+   after the forecast cannot change the link.
+2. The linked revision must be `scheduled` and its kickoff must equal the
+   predicted kickoff. A postponed fixture, or a moved kickoff, rejects the whole
+   freeze with `StoreError` and rolls it back. The prediction would no longer
+   describe the schedule that was known.
+3. A fixture with no visible ledger revision is rejected. Import the feed first
+   or pass `--schedule`; unlinked predictions are never created silently when a
+   link was requested.
+4. The link is part of the frozen row. Re-freezing the same snapshot with a
+   different link, or adding a link to a snapshot frozen earlier without one, is
+   rejected. Freeze a corrected forecast under a new cutoff instead.
+5. `--schedule` requires `--db`, because the link lives in the SQLite ledger. The
+   CLI exits 2 with `--schedule requires --db` otherwise.
+6. Databases written before the column existed are migrated on open. Their
+   predictions keep `fixture_revision` as `NULL` and are never relinked.
+7. A malformed schedule file is rejected before any freeze, with exit code 2.
+
+The text output adds one line, for example
+`schedule: imported=3 revisions=SYN-UP-U1=1,SYN-UP-U2=1`. The `--json` output
+adds `freeze.schedule`:
+
+```json
+{
+  "file": "data/synthetic_schedule.json",
+  "imported": 3,
+  "revisions": {"SYN-UP-U1": 1, "SYN-UP-U2": 1}
+}
+```
+
+`imported` counts rows newly inserted by that run, so a repeated run reports `0`
+while the links stay the same. `revisions` is the per-fixture link that was
+verified for this freeze.
+
+Run the link tests on their own with:
+
+```bash
+python3 -m unittest tests.test_provenance -v
+```
+
 ## Automated verification
 
 ```bash
@@ -263,6 +328,15 @@ The new tests cover:
 - rejection of an `as_of` later than `frozen_at` and of `frozen_at` without an
   offset
 - the end-to-end JSON CLI with SQLite, including the `replay` flag
+- links to the revision known at the cutoff, with a later revision imported but
+  never linked
+- rejection of a link when the ledger is missing, the fixture has no visible
+  revision, the revision is postponed, or the kickoff moved
+- refusal to add a link to an existing unlinked prediction and to drop a link
+  that is already frozen
+- automatic migration of older databases, with unlinked rows left untouched
+- the CLI `--schedule` path, its JSON payload, idempotent re-runs, the
+  `--db` requirement, and the shipped synthetic schedule file
 
 ## Limits
 
@@ -274,5 +348,8 @@ The new tests cover:
   The caller is responsible for preparing a clean JSON file.
 - `replay = true` means the snapshot was computed well after kickoff. Do not use
   it to claim on-time forecast performance.
+- A schedule link records which synthetic revision the forecast matched. It does
+  not prove that a licensed feed was available at that time; the synthetic
+  `first_seen_at` values are inputs, not evidence of historical availability.
 - Frozen results must not be updated. A change to the cutoff or history produces
   a new snapshot with a new `snapshot_hash` and `prediction_id`.

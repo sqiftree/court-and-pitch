@@ -47,6 +47,22 @@ A match played on Saturday can still be missing from a Sunday forecast if its re
 
 The [forecast guide](docs/FORECAST.md) walks through a JSON request and its SQLite record. The project has not published a live track record; the EPL results above are a historical backtest.
 
+## Open the match report
+
+The report builder runs the forecast CLI on the bundled sample request, freezes one prediction in SQLite and renders it as a single self-contained HTML file:
+
+```sh
+python3 build_demo.py --output-dir build/synthetic-match-report
+```
+
+Then open `build/synthetic-match-report/index.html`. The page shows the home, draw and away probabilities for `SYN-UP-U1` next to the cutoff, snapshot hash, prediction ID and schedule revision, so you can compare them with the stored row. It refuses to write into a directory that contains anything other than its own `index.html`, and it stops when the CLI output and the SQLite row disagree.
+
+Because the snapshot is frozen after kickoff, the page labels the run as a synthetic replay and says plainly that it is not an on-time forecast. Late results are listed as excluded from history, and the later schedule revision is shown as not linked to the prediction.
+
+![Desktop match report](docs/screenshots/match-report-desktop.png)
+
+![Phone match report](docs/screenshots/match-report-mobile.png)
+
 ## The next experiment
 
 Does knowing a starter is unavailable improve on team ratings alone? To test it, we need a public availability report timestamped before the forecast, an estimate of the player's minutes, and a plausible replacement. A lineup announced later cannot count as an input. The NBA research track asks a related question about rotations and possessions; it does not yet have a forecasting model.

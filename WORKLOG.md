@@ -30,6 +30,15 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - A licensed source with verifiable observation times is still needed before making claims about real historical schedules.
 - Review follow-up: Mes added regression tests for rejecting synthetic schedule links in real mode and retrying a corrected feed after a failed freeze. Schedule import and freeze now commit together. All 110 tests passed.
 
+## M1: synthetic match report
+
+- Mes built `build_demo.py`. It calls `run_forecast.py`, reads the frozen prediction back from SQLite through the same snapshot hash and refuses to render when the CLI output and the stored row disagree. The page shows one fixture with home, draw and away probabilities, the cutoff, snapshot hash, prediction ID and linked schedule revision.
+- The report labels the run as a synthetic replay and states that it is not an on-time forecast. History observed after the cutoff is listed as excluded, and the later postponed revision is shown as not linked.
+- Writing is atomic and conservative: the builder refuses an output directory that holds anything other than `index.html`, and it keeps the frozen database separate from the published page.
+- The full suite passed all 123 tests, including 13 builder tests that compare the page against an independent forecast run. Browser checks at 1440x1000 and 390x844 found no horizontal overflow; screenshots are in `docs/screenshots/`.
+- Provenance was checked against the frozen database kept with `--audit-db`: probabilities 0.375, 0.25, 0.375; prediction `c3a02b97...`; snapshot `0b91a65d...`; cutoff 2025-09-01T05:00:00+00:00; schedule revision 1; the page, CLI payload and SQLite row agreed on every field.
+- [PR #6](https://github.com/sqiftree/court-and-pitch/pull/6) is open for review with the offline CI check passing. No deployment was added and nothing was merged.
+
 ## Preview deployment path
 
 - Mes added a guarded path from a built page to a public preview URL without exposing repository contents. `courtpitch.deploy` collects a build directory by allowlist, refuses stores, sidecars, data, notes and credentials even when named explicitly, and fails the build on secret-like text. `tools/publish_preview.py` turns that listing into a commit built from a temporary index and pushes it to a disposable `preview` branch only with `--confirm`; each publication chains onto the previous preview commit.

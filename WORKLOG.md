@@ -16,3 +16,9 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 ## English edition
 
 - Mes translated the project for English-speaking readers and contributors. The original results and data redistribution rules still apply.
+
+## M1: fixture schedule history
+
+- Mes added an offline SQLite importer and cutoff lookup for a single synthetic schedule feed. A postponement is a new revision, so looking up the original cutoff still returns the earlier kickoff. Identical revisions are safe to retry; conflicting records roll back the batch.
+- Reproduce the postponement and rollback cases with `python3 -m unittest discover -s tests -p test_schedule.py -v`. The full suite (`python3 -m unittest discover -s tests`) passed all 89 tests.
+- Observation times in these tests are synthetic inputs, not evidence of historical availability. The importer is not connected to the forecast CLI. A licensed source with verifiable timestamps and links from predictions to schedule revisions remain open M1 work.

@@ -28,3 +28,4 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - Mes connected the forecast CLI to the schedule ledger. With `--schedule`, a frozen prediction records the revision visible at its cutoff. Later announcements cannot change the stored link. Existing predictions remain unlinked.
 - The full suite passed all 108 tests. In the offline CLI smoke test, both predictions linked to revision 1 even though the feed also contained a later postponement for the first fixture.
 - A licensed source with verifiable observation times is still needed before making claims about real historical schedules.
+- Review follow-up: Mes added regression tests for rejecting synthetic schedule links in real mode and retrying a corrected feed after a failed freeze. Schedule import and freeze now commit together. All 110 tests passed.

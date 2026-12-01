@@ -61,6 +61,16 @@ class LinkCycleOneTest(unittest.TestCase):
     def _store(self):
         return ForecastStore(self.path)
 
+    def test_real_forecast_cannot_link_to_synthetic_schedule(self):
+        from dataclasses import replace
+
+        forecast = replace(make_forecast(), mode="real")
+        with self._store() as store:
+            import_schedule(store.connection, [record(1, AS_OF)])
+            with self.assertRaisesRegex(StoreError, "synthetic schedule"):
+                store.freeze(forecast, frozen_at=AS_OF, link_schedule=True)
+            self.assertEqual(store.freeze(forecast, frozen_at=AS_OF).inserted, 1)
+
     def test_links_the_revision_known_at_the_cutoff(self):
         original = datetime(2025, 9, 6, 19, 0, tzinfo=TZ)
         moved = datetime(2025, 9, 6, 20, 30, tzinfo=TZ)
@@ -391,6 +401,21 @@ class CliLinkTest(unittest.TestCase):
         payload = json.loads(out)
         self.assertEqual(payload["freeze"]["schedule"]["revisions"]["SYN-UP-U1"], 1)
         self.assertEqual(payload["freeze"]["schedule"]["imported"], 3)
+
+    def test_corrected_schedule_can_retry_after_failed_freeze(self):
+        with open(os.path.join(self.root, "data", "synthetic_schedule.json")) as feed:
+            records = json.load(feed)
+        self._write_schedule([dict(records[0], kickoff="2025-09-10T12:00:00Z"), *records[1:]])
+        code, _, err = self._run("--schedule", self.schedule)
+        self.assertEqual(code, 2)
+        self.assertIn("kicks off at", err)
+
+        self._write_schedule(records)
+        code, out, err = self._run("--schedule", self.schedule, "--json")
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)["freeze"]
+        self.assertEqual(result["schedule"]["imported"], len(records))
+        self.assertEqual(result["inserted"], 2)
 
     def test_cli_schedule_requires_a_database(self):
         import run_forecast

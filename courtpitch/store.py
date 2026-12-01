@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Union
 
 from courtpitch.forecast import MODE_SYNTHETIC, Forecast, iso_utc
-from courtpitch.schedule import schedule_at
+from courtpitch.schedule import import_schedule, schedule_at
 
 
 class StoreError(RuntimeError):
@@ -37,6 +37,7 @@ class FreezeResult:
     prediction_ids: List[str]
     replay: bool = False
     schedule_revisions: Mapping[str, int] = field(default_factory=dict)
+    schedule_imported: Optional[int] = None
 
 
 SCHEMA = """
@@ -254,6 +255,7 @@ class ForecastStore:
         *,
         frozen_at: Optional[Union[str, datetime]] = None,
         link_schedule: bool = False,
+        schedule_records: Optional[List[Mapping[str, Any]]] = None,
     ) -> FreezeResult:
         """Store the snapshot atomically and idempotently.
 
@@ -272,6 +274,10 @@ class ForecastStore:
         if not isinstance(forecast, Forecast):
             raise StoreError("freeze requires a Forecast object")
 
+        link_schedule = link_schedule or schedule_records is not None
+        if link_schedule and forecast.mode != MODE_SYNTHETIC:
+            raise StoreError("real forecasts cannot use the synthetic schedule")
+
         connection = self.connection
         payload = _canonical(forecast.to_payload())
         inserted = 0
@@ -284,6 +290,12 @@ class ForecastStore:
             frozen = _now() if frozen_at is None else _instant(frozen_at, "frozen_at")
             replay = _freeze_order(forecast, frozen)
             frozen_at = iso_utc(frozen)
+            imported = None
+            if schedule_records is not None:
+                try:
+                    imported = import_schedule(connection, schedule_records)
+                except ValueError as error:
+                    raise StoreError(str(error)) from error
             if link_schedule:
                 schedule_revisions = _linked_revisions(connection, forecast)
             run = connection.execute(
@@ -384,6 +396,7 @@ class ForecastStore:
             prediction_ids=prediction_ids,
             replay=replay,
             schedule_revisions=schedule_revisions,
+            schedule_imported=imported,
         )
 
     def load_prediction(self, prediction_id: str) -> Optional[Dict[str, Any]]:

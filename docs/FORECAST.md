@@ -244,6 +244,8 @@ is rejected, while a later re-freeze still reports `replay` from the first row.
 
 ## Schedule links
 
+Schedule links are available only in synthetic mode. The CLI commits the schedule batch and predictions together. If either step fails, correct the input and retry against the same database.
+
 The forecast CLI can attach each frozen prediction to the schedule revision that
 was already known at the cutoff. The revision comes from the synthetic schedule
 ledger in `courtpitch/schedule.py`; the link is stored as

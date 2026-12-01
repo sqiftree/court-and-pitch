@@ -24,7 +24,7 @@ from courtpitch.forecast import (
     load_forecast_request,
     render_text,
 )
-from courtpitch.schedule import import_schedule, load_schedule
+from courtpitch.schedule import load_schedule
 from courtpitch.store import ForecastStore, StoreError
 
 
@@ -119,13 +119,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         freeze_info = None
         if args.db:
             with ForecastStore(args.db) as store:
-                imported = None
-                if records is not None:
-                    try:
-                        imported = import_schedule(store.connection, records)
-                    except ValueError as error:
-                        raise StoreError(str(error)) from error
-                result = store.freeze(forecast, link_schedule=records is not None)
+                result = store.freeze(forecast, schedule_records=records)
+                imported = result.schedule_imported
                 freeze_info = {
                     "db": args.db,
                     "inserted": result.inserted,

@@ -12,7 +12,10 @@ pre-match football 1X2 fixtures:
 - For two or more distinct fixtures, the combined decimal quote is the exact
   product of the synthetic decimal quotes when every leg has a quote. If any
   leg is missing a quote, the combined quote is omitted while keeping the
-  selection visible.
+  selection visible. Quote payloads therefore carry ``decimal_quote`` (the
+  value rounded half-up to two decimals for display) next to
+  ``decimal_quote_exact`` (the stored value used for arithmetic), so display
+  rounding never feeds back into the combined quote.
 - Combined win probability is never inferred by multiplying marginal
   probabilities without a dependence model; it is reported as ``not_estimable``
   together with Frechet bounds.
@@ -85,6 +88,18 @@ def format_decimal_quote(value: Decimal) -> str:
     return str(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def exact_decimal_quote(value: Decimal) -> str:
+    """Return the stored quote exactly as a plain decimal string (no exponent).
+
+    Display uses :func:`format_decimal_quote`, but combined-quote arithmetic
+    must start from the stored value. Rounding each leg to two decimals before
+    multiplying changes the result (``1.235 * 1.235`` becomes ``1.54`` instead
+    of ``1.53``), so payloads carry both strings.
+    """
+
+    return format(value, "f")
+
+
 def _validate_probs(probs: Mapping[str, float]) -> Dict[str, float]:
     if not isinstance(probs, Mapping):
         raise ParlayError("probs must be a mapping")
@@ -144,6 +159,11 @@ class SyntheticQuote:
             "outcome": self.outcome,
             "decimal_quote": (
                 format_decimal_quote(self.decimal_quote)
+                if self.decimal_quote is not None
+                else None
+            ),
+            "decimal_quote_exact": (
+                exact_decimal_quote(self.decimal_quote)
                 if self.decimal_quote is not None
                 else None
             ),

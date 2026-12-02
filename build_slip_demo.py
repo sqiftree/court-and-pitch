@@ -728,6 +728,52 @@ def render_page(data: Mapping[str, Any]) -> str:
 <script>
 (function () {{
   "use strict";
+
+  function parseExactDecimal(text) {{
+    if (text === null || text === undefined) return null;
+    const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(String(text).trim());
+    if (!match) return null;
+    const whole = match[2] || "";
+    const frac = match[3] || "";
+    if (whole === "" && frac === "") return null;
+    const sign = match[1] === "-" ? -1n : 1n;
+    return {{ units: sign * BigInt((whole || "0") + frac), scale: BigInt(frac.length) }};
+  }}
+
+  function computeCombinedQuote(selectedLegs) {{
+    if (selectedLegs.length === 0) return {{ value: null, missing: [] }};
+    const missing = [];
+    let units = 1n;
+    let scale = 0n;
+    for (const leg of selectedLegs) {{
+      const quote = leg.quote || null;
+      const exact =
+        quote && quote.decimal_quote_exact !== undefined && quote.decimal_quote_exact !== null
+          ? quote.decimal_quote_exact
+          : (quote ? quote.decimal_quote : null);
+      const parsed = parseExactDecimal(exact);
+      if (parsed === null) {{
+        missing.push(leg.fixture_id);
+      }} else {{
+        units *= parsed.units;
+        scale += parsed.scale;
+      }}
+    }}
+    if (missing.length > 0) return {{ value: null, missing }};
+    // Multiply the exact stored quotes, then round half up once to 2 decimals.
+    const divisor = 10n ** scale;
+    const cents = (units * 200n + divisor) / (2n * divisor);
+    const whole = cents / 100n;
+    const rem = cents % 100n;
+    return {{ value: whole.toString() + "." + rem.toString().padStart(2, "0"), missing: [] }};
+  }}
+
+  // Node harnesses require this script directly to test the shipped arithmetic.
+  if (typeof module === "object" && module && module.exports) {{
+    module.exports = {{ computeCombinedQuote: computeCombinedQuote }};
+    return;
+  }}
+
   const dataEl = document.getElementById("slip-data");
   if (!dataEl) return;
   const payload = JSON.parse(dataEl.textContent);
@@ -753,38 +799,6 @@ def render_page(data: Mapping[str, Any]) -> str:
 
   function formatPct(value) {{
     return (value * 100).toFixed(2) + "%";
-  }}
-
-  function parseDecimalCents(text) {{
-    if (text === null || text === undefined) return null;
-    const parts = String(text).trim().split(".");
-    const whole = BigInt(parts[0] || "0");
-    const frac = (parts[1] || "").padEnd(2, "0").slice(0, 2);
-    return whole * 100n + BigInt(frac || "0");
-  }}
-
-  function computeCombinedQuote(selectedLegs) {{
-    if (selectedLegs.length === 0) return {{ value: null, missing: [] }};
-    const missing = [];
-    let num = 1n;
-    let scale = 1n;
-    for (const leg of selectedLegs) {{
-      const q = leg.quote && leg.quote.decimal_quote;
-      const cents = parseDecimalCents(q);
-      if (cents === null) {{
-        missing.push(leg.fixture_id);
-      }} else {{
-        num *= cents;
-        scale *= 100n;
-      }}
-    }}
-    if (missing.length > 0) return {{ value: null, missing }};
-    // Round half up to 2 decimal places: scaled = num * 100 / scale.
-    const scaledTimes2 = (num * 200n) / scale;
-    const roundedCents = (scaledTimes2 + 1n) / 2n;
-    const whole = roundedCents / 100n;
-    const rem = roundedCents % 100n;
-    return {{ value: whole.toString() + "." + rem.toString().padStart(2, "0"), missing: [] }};
   }}
 
   function updateButtons() {{

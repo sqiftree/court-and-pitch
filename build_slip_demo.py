@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Build a standalone synthetic two-fixture 1X2 parlay slip demo as ``index.html``.
+"""Build a standalone synthetic 1X2 parlay slip and replay report as ``index.html``.
 
 Calls ``run_forecast.py`` with the synthetic sample request and schedule feed,
 reads every frozen prediction back from SQLite, verifies CLI vs SQLite
-agreement, attaches validated synthetic sample decimal quotes, and renders one
-mobile-friendly static HTML page with no external assets and no database file.
+agreement, attaches validated synthetic sample decimal quotes, and optionally
+embeds one frozen slip and its immutable settlement and correction history
+loaded from SQLite via ``--db`` and ``--slip-id``.
+
+Persistence happens offline in SQLite via ``run_slip.py``; the generated
+``index.html`` is a standalone read-only static artifact containing no database
+and no external assets.
 
 Usage::
 
     python3 build_slip_demo.py --output-dir build/slip
+    python3 build_slip_demo.py --output-dir build/slip --db /tmp/slip.sqlite --slip-id <ID>
 """
 
 from __future__ import annotations
@@ -33,9 +39,9 @@ if str(ROOT) not in sys.path:
 from courtpitch.parlay import (  # noqa: E402
     OUTCOMES,
     ParlayError,
-    format_decimal_quote,
     load_synthetic_quotes,
 )
+from courtpitch.slip_store import SlipStore, SlipStoreError  # noqa: E402
 
 DEFAULT_INPUT = ROOT / "data" / "synthetic_upcoming.json"
 DEFAULT_SCHEDULE = ROOT / "data" / "synthetic_schedule.json"
@@ -94,7 +100,7 @@ def run_forecast_cli(
 
 def read_and_verify_fixtures(
     db_path: Path, cli_payload: Mapping[str, Any]
-) -> TupleDict:
+) -> Dict[str, Any]:
     upcoming = cli_payload.get("upcoming", [])
     if len(upcoming) < 2:
         raise SlipBuildError("at least two distinct upcoming fixtures are required")
@@ -161,21 +167,32 @@ def read_and_verify_fixtures(
     return {"run": run, "fixtures": verified}
 
 
-TupleDict = Dict[str, Any]
-
-
 def build_slip_data(
     input_path: Path,
     schedule_path: Path,
     quotes_path: Path,
     as_of: str,
+    *,
+    db_path: Optional[Path] = None,
+    slip_id: Optional[str] = None,
+    settlement_version: Optional[int] = None,
 ) -> Dict[str, Any]:
     quotes_by_fixture = load_synthetic_quotes(quotes_path)
 
     with tempfile.TemporaryDirectory(prefix="courtpitch-slip-") as temporary:
-        db_path = Path(temporary) / "frozen.sqlite"
-        cli_payload = run_forecast_cli(input_path, schedule_path, as_of, db_path)
-        verified = read_and_verify_fixtures(db_path, cli_payload)
+        temp_db = Path(temporary) / "frozen.sqlite"
+        cli_payload = run_forecast_cli(input_path, schedule_path, as_of, temp_db)
+        verified = read_and_verify_fixtures(temp_db, cli_payload)
+
+    replay_report: Optional[Dict[str, Any]] = None
+    if db_path is not None and slip_id is not None:
+        if not db_path.is_file():
+            raise SlipBuildError(f"SQLite ledger not found: {db_path}")
+        with SlipStore(db_path) as store:
+            replay_report = store.load_replay_report(
+                slip_id,
+                settlement_version=settlement_version,
+            )
 
     run = verified["run"]
     fixtures_payload: List[Dict[str, Any]] = []
@@ -191,6 +208,7 @@ def build_slip_data(
                 if not quote_meta:
                     quote_meta = {
                         "source": quote.source,
+                        "quote_version": quote.quote_version,
                         "observed_at": quote.observed_at,
                         "market_rule": quote.market_rule,
                         "market": quote.market,
@@ -225,6 +243,7 @@ def build_slip_data(
         },
         "quote_meta": quote_meta,
         "fixtures": fixtures_payload,
+        "replay_report": replay_report,
         "inputs": {
             "request": {
                 "path": display_path(input_path),
@@ -259,6 +278,230 @@ def _time(value: str) -> str:
 
 def _stamp(value: Optional[str]) -> str:
     return html.escape((value or "unknown").replace("T", " ", 1))
+
+
+def _status_pill_class(status: str) -> str:
+    if status == "won":
+        return "pill status-won"
+    if status == "lost":
+        return "pill status-lost"
+    if status == "void":
+        return "pill status-void"
+    return "pill warn"
+
+
+def _replay_section_html(replay_report: Optional[Mapping[str, Any]]) -> str:
+    if replay_report is None:
+        return ""
+
+    slip = replay_report["slip"]
+    current = replay_report["current_settlement"]
+    history = replay_report["settlement_history"]
+    result_history = replay_report.get("result_history", {})
+
+    slip_id = str(slip["slip_id"])
+    is_replay = bool(slip.get("replay"))
+    mode_badge = "Synthetic replay" if is_replay else "Pre-kickoff synthetic freeze"
+    status = str(current["status"])
+    orig_quote = slip.get("combined_quote_display") or "Not shown"
+    settled_quote = current.get("settled_quote_display") or "Not shown"
+
+    if slip.get("joint_probability_status") == "single_marginal" and slip.get("joint_probability") is not None:
+        joint_text = _pct(float(slip["joint_probability"]))
+        joint_note = "Single-leg model probability from the frozen forecast."
+    else:
+        bounds = slip.get("joint_probability_bounds")
+        bounds_str = (
+            f" Frechet bounds: {_pct(bounds[0])} to {_pct(bounds[1])}."
+            if bounds
+            else ""
+        )
+        joint_text = "Not estimable"
+        joint_note = (
+            "Unknown without a dependence model. Even when matches differ, outcomes "
+            "are not assumed independent, so marginal probabilities are never multiplied."
+            + bounds_str
+        )
+
+    legs_by_fid = {leg["fixture_id"]: leg for leg in slip["legs"]}
+    leg_cards: List[str] = []
+    for sleg in current["legs"]:
+        fid = sleg["fixture_id"]
+        fleg = legs_by_fid[fid]
+        leg_status = str(sleg["status"])
+        orig_q = fleg.get("quote_display") or "Missing quote"
+        exact_q = fleg.get("quote_exact")
+        q_detail = (
+            f"{orig_q} (exact {exact_q}, {fleg.get('quote_version') or 'v1'})"
+            if exact_q is not None
+            else "Missing quote (preserved as null)"
+        )
+        factor_text = (
+            "Factor 1.00 for settlement only (original quote kept)"
+            if leg_status == "void"
+            else (
+                f"Active quote {exact_q}"
+                if exact_q is not None
+                else "No quote"
+            )
+        )
+        detail_bits: List[str] = []
+        if sleg.get("result_version") is not None:
+            rev_info = f"Result v{sleg['result_version']}"
+            if sleg.get("supersedes_version") is not None:
+                rev_info += f" (supersedes v{sleg['supersedes_version']})"
+            detail_bits.append(rev_info)
+        if sleg.get("actual_outcome"):
+            detail_bits.append(f"Actual: {sleg['actual_outcome']}")
+        if sleg.get("void_reason"):
+            detail_bits.append(f"Void reason: {sleg['void_reason']}")
+        if sleg.get("note"):
+            detail_bits.append(f"Note: {sleg['note']}")
+        detail_html = (
+            f'<p class="leg-detail">{html.escape(" | ".join(detail_bits))}</p>'
+            if detail_bits
+            else ""
+        )
+
+        leg_cards.append(
+            f'<li class="leg-item" data-replay-leg="{html.escape(fid)}">'
+            '<div class="leg-top">'
+            '<div>'
+            f'<div class="leg-match">{html.escape(fleg["home"])} vs {html.escape(fleg["away"])} '
+            f'({html.escape(fleg["pick_label"])})</div>'
+            f'<div class="leg-meta mono">{html.escape(fid)} | 1X2 | '
+            f'kickoff {_stamp(fleg["kickoff"])} | sched rev {fleg.get("fixture_revision")} | '
+            f'pred {html.escape(str(fleg["prediction_id"])[:12])}</div>'
+            '</div>'
+            f'<span class="{_status_pill_class(leg_status)}" data-replay-leg-status="{html.escape(fid)}">'
+            f'{html.escape(leg_status)}</span>'
+            '</div>'
+            '<div class="leg-metrics">'
+            f'<div><span class="metric-label">Frozen model probability</span>'
+            f'<span class="metric-val mono">{_pct(float(fleg["model_probability"]))}</span></div>'
+            f'<div><span class="metric-label">Frozen original quote (synthetic)</span>'
+            f'<span class="metric-val mono">{html.escape(q_detail)}</span></div>'
+            f'<div><span class="metric-label">Settlement rule factor</span>'
+            f'<span class="metric-val">{html.escape(factor_text)}</span></div>'
+            '</div>'
+            f'{detail_html}'
+            '</li>'
+        )
+
+    rev_buttons: List[str] = []
+    cur_ver = current.get("settlement_version")
+    for rev in history:
+        ver = rev["settlement_version"]
+        rev_status = str(rev["status"])
+        rev_sq = rev.get("settled_quote_display") or "none"
+        sup = (
+            f" (supersedes rev {rev['supersedes_version']})"
+            if rev.get("supersedes_version") is not None
+            else ""
+        )
+        pressed = "true" if ver == cur_ver else "false"
+        rev_buttons.append(
+            f'<button type="button" class="rev-btn" data-settlement-version="{ver}" '
+            f'aria-pressed="{pressed}">'
+            f'Rev {ver}: {html.escape(rev_status)} | settled {html.escape(rev_sq)}{html.escape(sup)}'
+            '</button>'
+        )
+
+    history_controls = (
+        '<div class="rev-switcher" role="group" aria-label="Settlement and correction revisions">'
+        + "".join(rev_buttons)
+        + "</div>"
+        if rev_buttons
+        else '<p class="muted" style="margin:0.4rem 0 0;font-size:0.84rem;">No settlement revisions recorded yet (pending).</p>'
+    )
+
+    result_log_items: List[str] = []
+    for fid, revs in result_history.items():
+        for rev in revs:
+            pieces = [
+                f"{fid} v{rev['result_version']}",
+                str(rev["status"]),
+            ]
+            if rev.get("actual_outcome"):
+                score = (
+                    f" ({rev['home_goals']}-{rev['away_goals']})"
+                    if rev.get("home_goals") is not None
+                    else ""
+                )
+                pieces.append(f"outcome {rev['actual_outcome']}{score}")
+            if rev.get("supersedes_version") is not None:
+                pieces.append(f"supersedes v{rev['supersedes_version']}")
+            if rev.get("void_reason"):
+                pieces.append(f"void: {rev['void_reason']}")
+            if rev.get("note"):
+                pieces.append(str(rev["note"]))
+            pieces.append(f"observed {str(rev['observed_at']).replace('T', ' ')}")
+            result_log_items.append(f'<li class="mono">{html.escape(" | ".join(pieces))}</li>')
+
+    result_log_html = (
+        '<ul class="result-log">' + "".join(result_log_items) + "</ul>"
+        if result_log_items
+        else '<p class="muted" style="font-size:0.82rem;margin:0.35rem 0 0;">No match results recorded yet.</p>'
+    )
+
+    return f"""
+    <section class="card replay-card" id="frozen-replay-section" aria-labelledby="replay-heading">
+      <div class="replay-head">
+        <div>
+          <h2 id="replay-heading" style="margin:0;">Frozen slip replay and settlement follow</h2>
+          <p class="muted" style="margin:0.25rem 0 0;font-size:0.84rem;">
+            Persistence occurs offline in SQLite via <span class="mono">run_slip.py</span>.
+            This standalone HTML artifact is read-only and does not write to a database.
+          </p>
+        </div>
+        <div class="slip-badges">
+          <span class="pill {'warn' if is_replay else ''}">{html.escape(mode_badge)}</span>
+          <span class="{_status_pill_class(status)}" id="replay-status-badge">{html.escape(status)}</span>
+        </div>
+      </div>
+
+      <dl class="meta replay-meta">
+        <div><dt>Slip ID</dt><dd class="mono" id="replay-slip-id">{html.escape(slip_id)}</dd></div>
+        <div><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(slip["cutoff"])}</dd></div>
+        <div><dt>Frozen at (UTC)</dt><dd class="mono">{_stamp(slip["frozen_at"])}</dd></div>
+        <div><dt>Rule version</dt><dd class="mono">{html.escape(str(slip["rule_version"]))}</dd></div>
+      </dl>
+
+      <div class="quote-compare">
+        <div class="compare-tile">
+          <span class="metric-label">Frozen original combined quote (immutable)</span>
+          <span class="compare-num mono" id="replay-original-quote">{html.escape(orig_quote)}</span>
+        </div>
+        <div class="compare-tile">
+          <span class="metric-label">Settled quote (<span id="replay-rev-label">Rev {cur_ver}</span>)</span>
+          <span class="compare-num mono" id="replay-settled-quote">{html.escape(settled_quote)}</span>
+        </div>
+        <div class="compare-tile">
+          <span class="metric-label">Combined win probability</span>
+          <span class="compare-num" id="replay-joint-prob">{html.escape(joint_text)}</span>
+        </div>
+      </div>
+      <p class="review-note" style="margin-top:0.55rem;">{html.escape(joint_note)}</p>
+
+      <h3 style="margin:1rem 0 0.45rem;font-size:0.94rem;">Settlement and correction history</h3>
+      <p class="muted" style="margin:0 0 0.5rem;font-size:0.82rem;">
+        Select any recorded settlement revision below to inspect original vs corrected outcomes.
+        Frozen picks and the original combined quote never change.
+      </p>
+      {history_controls}
+
+      <h3 style="margin:1rem 0 0.45rem;font-size:0.94rem;">Frozen legs</h3>
+      <ul class="leg-list" id="replay-legs-list">
+        {"".join(leg_cards)}
+      </ul>
+
+      <h3 style="margin:1rem 0 0.4rem;font-size:0.94rem;">Recorded match result revisions</h3>
+      {result_log_html}
+
+      <h3 style="margin:1rem 0 0.35rem;font-size:0.94rem;">Reproduce replay from SQLite</h3>
+      <pre class="cmd">python3 run_slip.py show --db /path/to/slips.sqlite --slip-id {html.escape(slip_id)} --json</pre>
+    </section>
+    """
 
 
 def _fixture_cards_html(fixtures: List[Mapping[str, Any]]) -> str:
@@ -318,12 +561,14 @@ def render_page(data: Mapping[str, Any]) -> str:
     run = data["run"]
     fixtures = data["fixtures"]
     quote_meta = data.get("quote_meta", {})
+    replay_report = data.get("replay_report")
     replay = bool(run.get("replay"))
     status_key = "synthetic-replay" if replay else "pre-kickoff"
     status_label = "Synthetic replay" if replay else "Pre-kickoff"
     note = str(run.get("status_note", ""))
 
     data_json = json.dumps(data, ensure_ascii=False, indent=2).replace("</", "<\\/")
+    replay_html = _replay_section_html(replay_report)
 
     return f"""<!doctype html>
 <html lang="en">
@@ -331,7 +576,7 @@ def render_page(data: Mapping[str, Any]) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="{MARKER}">
-<meta name="description" content="Synthetic two-fixture football 1X2 parlay slip simulator with frozen model probabilities.">
+<meta name="description" content="Synthetic two-fixture football 1X2 parlay slip simulator with frozen model probabilities and replay settlement history.">
 <title>Court and Pitch: synthetic 1X2 parlay slip</title>
 <style>
   :root {{
@@ -348,6 +593,8 @@ def render_page(data: Mapping[str, Any]) -> str:
     --warn-line: #d9a441;
     --danger: #8f2d2d;
     --danger-soft: #fdeeee;
+    --void-bg: #edf1f5;
+    --void-ink: #3c4f63;
   }}
   * {{ box-sizing: border-box; }}
   html {{ -webkit-text-size-adjust: 100%; }}
@@ -386,7 +633,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     padding: 0.2rem 0.65rem;
   }}
   h1 {{ font-size: clamp(1.45rem, 4vw, 2.05rem); line-height: 1.18; margin: 0.75rem 0 0.35rem; }}
-  .hero-sub {{ margin: 0; color: #d8ece1; font-size: 0.94rem; max-width: 66ch; }}
+  .hero-sub {{ margin: 0; color: #d8ece1; font-size: 0.94rem; max-width: 68ch; }}
   .banner {{
     margin-top: 1rem;
     background: var(--warn-bg);
@@ -409,6 +656,70 @@ def render_page(data: Mapping[str, Any]) -> str:
     border: 1px solid #bcd8c6;
   }}
   .pill.warn {{ background: var(--warn-bg); color: #7a5410; border-color: #e6c98b; }}
+  .pill.status-won {{ background: var(--pitch-soft); color: var(--pitch-dark); border-color: #9ec8ae; }}
+  .pill.status-lost {{ background: var(--danger-soft); color: var(--danger); border-color: #e2b8b8; }}
+  .pill.status-void {{ background: var(--void-bg); color: var(--void-ink); border-color: #c5d1de; }}
+  .replay-card {{ margin-top: 1rem; border-left: 5px solid var(--pitch); }}
+  .replay-head {{
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.6rem;
+    margin-bottom: 0.75rem;
+  }}
+  .replay-meta {{ margin-bottom: 0.85rem; }}
+  .quote-compare {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.65rem;
+  }}
+  .compare-tile {{
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 0.7rem 0.85rem;
+    background: #fafcfa;
+  }}
+  .compare-num {{ display: block; font-size: 1.18rem; font-weight: 700; margin-top: 0.15rem; }}
+  .rev-switcher {{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }}
+  .rev-btn {{
+    appearance: none;
+    border: 1.5px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    border-radius: 10px;
+    padding: 0.45rem 0.7rem;
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }}
+  .rev-btn:hover {{ border-color: var(--pitch); }}
+  .rev-btn[aria-pressed="true"] {{
+    background: var(--pitch);
+    border-color: var(--pitch-dark);
+    color: #fff;
+    font-weight: 600;
+  }}
+  .leg-detail {{
+    margin: 0.5rem 0 0;
+    font-size: 0.78rem;
+    color: var(--muted);
+    background: #f5f8f5;
+    border-radius: 8px;
+    padding: 0.35rem 0.55rem;
+  }}
+  .result-log {{
+    margin: 0.25rem 0 0;
+    padding-left: 1.1rem;
+    font-size: 0.78rem;
+    color: var(--muted);
+    display: grid;
+    gap: 0.28rem;
+  }}
   .layout {{
     display: grid;
     gap: 1rem;
@@ -511,7 +822,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     margin-bottom: 0.65rem;
   }}
   .slip-head h2 {{ margin: 0; }}
-  .slip-badges {{ display: flex; gap: 0.4rem; align-items: center; }}
+  .slip-badges {{ display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }}
   .count-badge {{
     display: inline-flex;
     align-items: center;
@@ -532,6 +843,30 @@ def render_page(data: Mapping[str, Any]) -> str:
     font-size: 0.82rem;
     color: var(--pitch-dark);
   }}
+  .drift-banner {{
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-line);
+    border-radius: 10px;
+    padding: 0.65rem 0.75rem;
+    margin-bottom: 0.7rem;
+    font-size: 0.82rem;
+    color: #4a3a16;
+  }}
+  .drift-banner strong {{ display: block; margin-bottom: 0.25rem; }}
+  .btn-ack {{
+    margin-top: 0.45rem;
+    appearance: none;
+    border: 1px solid #9b7223;
+    background: #fff;
+    color: #5d4008;
+    border-radius: 8px;
+    padding: 0.32rem 0.65rem;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+  }}
+  .btn-ack:hover {{ background: #fef7e6; }}
   .slip-empty {{
     border: 1px dashed var(--line);
     border-radius: 12px;
@@ -560,10 +895,10 @@ def render_page(data: Mapping[str, Any]) -> str:
     gap: 0.5rem;
   }}
   .leg-match {{ font-weight: 650; font-size: 0.92rem; }}
-  .leg-meta {{ font-size: 0.76rem; color: var(--muted); margin-top: 0.15rem; }}
+  .leg-meta {{ font-size: 0.76rem; color: var(--muted); margin-top: 0.15rem; overflow-wrap: anywhere; }}
   .leg-metrics {{
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
     gap: 0.5rem;
     margin-top: 0.55rem;
     padding-top: 0.5rem;
@@ -598,6 +933,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     cursor: pointer;
   }}
   .btn-clear:hover {{ border-color: var(--ink); color: var(--ink); }}
+  .btn-clear:disabled {{ opacity: 0.5; cursor: not-allowed; }}
   .review-box {{
     margin-top: 0.85rem;
     border-top: 1px solid var(--line);
@@ -614,7 +950,18 @@ def render_page(data: Mapping[str, Any]) -> str:
   .review-label {{ font-size: 0.84rem; color: var(--muted); }}
   .review-value {{ font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }}
   .review-note {{ margin: 0; font-size: 0.78rem; color: var(--muted); }}
-  .slip-actions {{ display: flex; justify-content: flex-end; margin-top: 0.5rem; }}
+  .slip-actions {{ display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.45rem; margin-top: 0.4rem; }}
+  .cmd {{
+    margin: 0.3rem 0 0;
+    background: #101a15;
+    color: #e7f1ea;
+    border-radius: 10px;
+    padding: 0.65rem 0.75rem;
+    font-size: 0.76rem;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }}
   dl.meta {{ margin: 0; }}
   dl.meta div {{
     display: grid;
@@ -665,9 +1012,11 @@ def render_page(data: Mapping[str, Any]) -> str:
   </section>
 
   <main id="main">
+    {replay_html}
+
     <div class="layout">
       <section class="fixtures-col" aria-labelledby="fixtures-heading">
-        <h2 id="fixtures-heading" style="margin:0.2rem 0 0;font-size:1rem;">Synthetic fixtures (1X2)</h2>
+        <h2 id="fixtures-heading" style="margin:0.2rem 0 0;font-size:1rem;">Draft synthetic fixtures (1X2)</h2>
         {_fixture_cards_html(fixtures)}
       </section>
 
@@ -680,6 +1029,12 @@ def render_page(data: Mapping[str, Any]) -> str:
           </div>
         </div>
         <p class="status-line" id="slip-status" aria-live="polite">Tap any 1X2 outcome to start a synthetic slip.</p>
+
+        <div class="drift-banner" id="quote-drift-banner" hidden>
+          <strong>Draft quote changed since review</strong>
+          <div id="quote-drift-details"></div>
+          <button type="button" class="btn-ack" id="ack-drift-btn">Acknowledge quote change</button>
+        </div>
 
         <div id="slip-legs-container">
           <div class="slip-empty">No selections yet. Pick one fixture for a single or two fixtures for an accumulator.</div>
@@ -696,8 +1051,15 @@ def render_page(data: Mapping[str, Any]) -> str:
             <span class="review-value" id="joint-prob">Not estimable</span>
           </div>
           <p class="review-note" id="joint-prob-note">Unknown without a dependence model. Fixtures are not assumed independent.</p>
+
           <div class="slip-actions">
+            <button type="button" class="btn-clear" id="simulate-drift-btn">Simulate draft quote change</button>
             <button type="button" class="btn-clear" id="clear-slip-btn">Clear slip</button>
+          </div>
+
+          <div id="freeze-cmd-wrap">
+            <p class="review-note" id="freeze-cmd-note">Static HTML is read-only and does not write to SQLite. Run offline to freeze this reviewed draft:</p>
+            <pre class="cmd" id="freeze-cmd-box"></pre>
           </div>
         </div>
       </aside>
@@ -710,14 +1072,14 @@ def render_page(data: Mapping[str, Any]) -> str:
         <div><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(run["as_of"])}</dd></div>
         <div><dt>Frozen at (UTC)</dt><dd class="mono">{_stamp(run["frozen_at"])}</dd></div>
         <div><dt>Snapshot hash</dt><dd class="mono">{html.escape(str(run["snapshot_hash"]))}</dd></div>
-        <div><dt>Quote source</dt><dd class="mono">{html.escape(str(quote_meta.get("source", "synthetic-sample")))} (synthetic only)</dd></div>
+        <div><dt>Quote source</dt><dd class="mono">{html.escape(str(quote_meta.get("source", "synthetic-sample")))} ({html.escape(str(quote_meta.get("quote_version", "v1")))}, synthetic only)</dd></div>
         <div><dt>Quote observed (UTC)</dt><dd class="mono">{_stamp(quote_meta.get("observed_at"))}</dd></div>
         <div><dt>Market rule</dt><dd>{html.escape(str(quote_meta.get("market_rule", "Football 1X2 normal time plus injury time")))}</dd></div>
       </dl>
     </section>
 
     <footer>
-      <p>Generated by <span class="mono">build_slip_demo.py</span> from synthetic sample data. Static artifact with no database, no live odds and no third-party asset.</p>
+      <p>Generated by <span class="mono">build_slip_demo.py</span> from synthetic sample data. Static artifact with no database, no live odds and no third-party asset. Persistence happens offline in SQLite via <span class="mono">run_slip.py</span>.</p>
     </footer>
   </main>
 </div>
@@ -731,7 +1093,7 @@ def render_page(data: Mapping[str, Any]) -> str:
 
   function parseExactDecimal(text) {{
     if (text === null || text === undefined) return null;
-    const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(String(text).trim());
+    const match = /^([+-]?)(\\d*)(?:\\.(\\d*))?$/.exec(String(text).trim());
     if (!match) return null;
     const whole = match[2] || "";
     const frac = match[3] || "";
@@ -779,6 +1141,8 @@ def render_page(data: Mapping[str, Any]) -> str:
   const payload = JSON.parse(dataEl.textContent);
   const fixturesById = new Map(payload.fixtures.map((item) => [item.fixture_id, item]));
   const legs = [];
+  let pendingDrift = [];
+  let driftedActive = false;
 
   const statusEl = document.getElementById("slip-status");
   const countEl = document.getElementById("slip-count");
@@ -790,6 +1154,12 @@ def render_page(data: Mapping[str, Any]) -> str:
   const jointProbEl = document.getElementById("joint-prob");
   const jointProbNoteEl = document.getElementById("joint-prob-note");
   const clearBtn = document.getElementById("clear-slip-btn");
+  const driftBtn = document.getElementById("simulate-drift-btn");
+  const driftBanner = document.getElementById("quote-drift-banner");
+  const driftDetails = document.getElementById("quote-drift-details");
+  const ackDriftBtn = document.getElementById("ack-drift-btn");
+  const freezeCmdNote = document.getElementById("freeze-cmd-note");
+  const freezeCmdBox = document.getElementById("freeze-cmd-box");
 
   function pickLabel(fixture, outcome) {{
     if (outcome === "H") return fixture.home + " win";
@@ -808,6 +1178,13 @@ def render_page(data: Mapping[str, Any]) -> str:
       const out = btn.getAttribute("data-outcome");
       const pressed = selectedMap.get(fid) === out;
       btn.setAttribute("aria-pressed", pressed ? "true" : "false");
+      const fixture = fixturesById.get(fid);
+      if (fixture && fixture.quotes && fixture.quotes[out]) {{
+        const qEl = btn.querySelector(".pick-quote");
+        if (qEl) {{
+          qEl.textContent = fixture.quotes[out].decimal_quote || "No quote";
+        }}
+      }}
     }});
   }}
 
@@ -815,6 +1192,17 @@ def render_page(data: Mapping[str, Any]) -> str:
     updateButtons();
     const count = legs.length;
     countEl.textContent = String(count);
+
+    if (pendingDrift.length > 0 && count > 0) {{
+      driftBanner.hidden = false;
+      driftDetails.textContent = pendingDrift
+        .map((c) => c.fixture_id + " (" + c.outcome + "): " + c.oldQuote + " -> " + c.newQuote)
+        .join("; ");
+    }} else {{
+      driftBanner.hidden = true;
+      driftDetails.textContent = "";
+    }}
+
     if (count === 0) {{
       typeEl.textContent = "Empty";
       containerEl.innerHTML =
@@ -862,16 +1250,25 @@ def render_page(data: Mapping[str, Any]) -> str:
       metrics.className = "leg-metrics";
 
       const probCol = document.createElement("div");
-      probCol.innerHTML =
-        '<span class="metric-label">Forecast probability</span>' +
-        '<span class="metric-val mono">' + formatPct(leg.model_probability) + "</span>";
+      const probLabel = document.createElement("span");
+      probLabel.className = "metric-label";
+      probLabel.textContent = "Forecast probability";
+      const probVal = document.createElement("span");
+      probVal.className = "metric-val mono";
+      probVal.textContent = formatPct(leg.model_probability);
+      probCol.appendChild(probLabel);
+      probCol.appendChild(probVal);
 
       const quoteCol = document.createElement("div");
-      const quoteStr =
+      const quoteLabel = document.createElement("span");
+      quoteLabel.className = "metric-label";
+      quoteLabel.textContent = "Synthetic decimal quote";
+      const quoteVal = document.createElement("span");
+      quoteVal.className = "metric-val mono";
+      quoteVal.textContent =
         leg.quote && leg.quote.decimal_quote ? leg.quote.decimal_quote + " (synthetic)" : "Missing quote";
-      quoteCol.innerHTML =
-        '<span class="metric-label">Synthetic decimal quote</span>' +
-        '<span class="metric-val mono">' + quoteStr + "</span>";
+      quoteCol.appendChild(quoteLabel);
+      quoteCol.appendChild(quoteVal);
 
       metrics.appendChild(probCol);
       metrics.appendChild(quoteCol);
@@ -915,6 +1312,18 @@ def render_page(data: Mapping[str, Any]) -> str:
         "). Fixtures are not assumed independent.";
     }}
 
+    if (pendingDrift.length > 0) {{
+      freezeCmdNote.textContent =
+        "Review invalidated by draft quote change. Acknowledge the change above before freezing offline.";
+      freezeCmdBox.textContent = "Freeze blocked until quote change is acknowledged.";
+    }} else {{
+      const pickFlags = legs.map((l) => "--pick " + l.fixture_id + "=" + l.outcome).join(" ");
+      freezeCmdNote.textContent =
+        "Static HTML is read-only and does not write to SQLite. Run offline to freeze this reviewed draft:";
+      freezeCmdBox.textContent =
+        "python3 run_slip.py freeze --db /tmp/slips.sqlite " + pickFlags + " --json";
+    }}
+
     reviewEl.hidden = false;
   }}
 
@@ -943,6 +1352,7 @@ def render_page(data: Mapping[str, Any]) -> str:
         return;
       }}
       legs[existingIndex] = nextLeg;
+      pendingDrift = [];
       statusEl.textContent =
         "Replaced selection for " + fixture.home + " vs " + fixture.away + " with " + nextLeg.pick_label + ".";
       renderSlip();
@@ -950,6 +1360,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     }}
 
     legs.push(nextLeg);
+    pendingDrift = [];
     statusEl.textContent = "Added " + nextLeg.pick_label + " (" + fixture.fixture_id + ") to the slip.";
     renderSlip();
   }}
@@ -958,6 +1369,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     const idx = legs.findIndex((item) => item.fixture_id === fixtureId);
     if (idx === -1) return;
     const removed = legs.splice(idx, 1)[0];
+    pendingDrift = pendingDrift.filter((c) => c.fixture_id !== fixtureId);
     statusEl.textContent = "Removed " + removed.home + " vs " + removed.away + " from the slip.";
     renderSlip();
   }}
@@ -974,8 +1386,185 @@ def render_page(data: Mapping[str, Any]) -> str:
   if (clearBtn) {{
     clearBtn.addEventListener("click", function () {{
       legs.length = 0;
+      pendingDrift = [];
       statusEl.textContent = "Cleared all selections from the slip.";
       renderSlip();
+    }});
+  }}
+
+  if (driftBtn) {{
+    driftBtn.addEventListener("click", function () {{
+      if (legs.length === 0) return;
+      const targetLeg = legs[0];
+      const fixture = fixturesById.get(targetLeg.fixture_id);
+      if (!fixture || !fixture.quotes || !fixture.quotes[targetLeg.outcome]) return;
+      const q = fixture.quotes[targetLeg.outcome];
+      const oldVal = q.decimal_quote_exact || q.decimal_quote || "missing";
+      const nextVal = driftedActive ? (q._orig || "2.00") : "2.40";
+      if (!q._orig) q._orig = oldVal;
+      driftedActive = !driftedActive;
+      q.decimal_quote_exact = nextVal;
+      q.decimal_quote = nextVal;
+      q.quote_version = driftedActive ? "v2-draft" : "v1";
+      targetLeg.quote = q;
+      pendingDrift = [
+        {{
+          fixture_id: targetLeg.fixture_id,
+          outcome: targetLeg.outcome,
+          oldQuote: oldVal,
+          newQuote: nextVal,
+        }},
+      ];
+      statusEl.textContent =
+        "Draft quote changed (" + oldVal + " -> " + nextVal + "). Acknowledge before freezing; any frozen slip remains unchanged.";
+      renderSlip();
+    }});
+  }}
+
+  if (ackDriftBtn) {{
+    ackDriftBtn.addEventListener("click", function () {{
+      pendingDrift = [];
+      statusEl.textContent = "Draft quote change acknowledged. Slip is reviewed and ready to freeze offline.";
+      renderSlip();
+    }});
+  }}
+
+  // Interactive revision switcher for the read-only frozen replay section.
+  if (payload.replay_report && Array.isArray(payload.replay_report.settlement_history)) {{
+    const historyByVer = new Map(
+      payload.replay_report.settlement_history.map((rev) => [String(rev.settlement_version), rev])
+    );
+    const frozenLegsById = new Map(
+      payload.replay_report.slip.legs.map((leg) => [leg.fixture_id, leg])
+    );
+    const statusBadge = document.getElementById("replay-status-badge");
+    const settledQuoteEl = document.getElementById("replay-settled-quote");
+    const revLabelEl = document.getElementById("replay-rev-label");
+    const legsListEl = document.getElementById("replay-legs-list");
+
+    function badgeClass(status) {{
+      if (status === "won") return "pill status-won";
+      if (status === "lost") return "pill status-lost";
+      if (status === "void") return "pill status-void";
+      return "pill warn";
+    }}
+
+    function showRevision(verStr) {{
+      const rev = historyByVer.get(verStr);
+      if (!rev) return;
+      document.querySelectorAll(".rev-btn").forEach((b) => {{
+        b.setAttribute("aria-pressed", b.getAttribute("data-settlement-version") === verStr ? "true" : "false");
+      }});
+      if (statusBadge) {{
+        statusBadge.textContent = rev.status;
+        statusBadge.className = badgeClass(rev.status);
+      }}
+      if (settledQuoteEl) {{
+        settledQuoteEl.textContent = rev.settled_quote_display || "Not shown";
+      }}
+      if (revLabelEl) {{
+        revLabelEl.textContent = "Rev " + verStr;
+      }}
+      if (legsListEl) {{
+        legsListEl.innerHTML = "";
+        for (const sleg of rev.legs) {{
+          const fleg = frozenLegsById.get(sleg.fixture_id);
+          const li = document.createElement("li");
+          li.className = "leg-item";
+          li.setAttribute("data-replay-leg", sleg.fixture_id);
+
+          const top = document.createElement("div");
+          top.className = "leg-top";
+
+          const info = document.createElement("div");
+          const matchEl = document.createElement("div");
+          matchEl.className = "leg-match";
+          matchEl.textContent = fleg.home + " vs " + fleg.away + " (" + fleg.pick_label + ")";
+          const metaEl = document.createElement("div");
+          metaEl.className = "leg-meta mono";
+          metaEl.textContent =
+            fleg.fixture_id +
+            " | 1X2 | kickoff " +
+            fleg.kickoff.replace("T", " ") +
+            " | sched rev " +
+            fleg.fixture_revision +
+            " | pred " +
+            String(fleg.prediction_id).slice(0, 12);
+          info.appendChild(matchEl);
+          info.appendChild(metaEl);
+
+          const pill = document.createElement("span");
+          pill.className = badgeClass(sleg.status);
+          pill.setAttribute("data-replay-leg-status", sleg.fixture_id);
+          pill.textContent = sleg.status;
+
+          top.appendChild(info);
+          top.appendChild(pill);
+
+          const metrics = document.createElement("div");
+          metrics.className = "leg-metrics";
+
+          const m1 = document.createElement("div");
+          m1.innerHTML = '<span class="metric-label">Frozen model probability</span>';
+          const v1 = document.createElement("span");
+          v1.className = "metric-val mono";
+          v1.textContent = formatPct(fleg.model_probability);
+          m1.appendChild(v1);
+
+          const m2 = document.createElement("div");
+          m2.innerHTML = '<span class="metric-label">Frozen original quote (synthetic)</span>';
+          const v2 = document.createElement("span");
+          v2.className = "metric-val mono";
+          v2.textContent =
+            fleg.quote_exact !== null
+              ? fleg.quote_display + " (exact " + fleg.quote_exact + ", " + (fleg.quote_version || "v1") + ")"
+              : "Missing quote (preserved as null)";
+          m2.appendChild(v2);
+
+          const m3 = document.createElement("div");
+          m3.innerHTML = '<span class="metric-label">Settlement rule factor</span>';
+          const v3 = document.createElement("span");
+          v3.className = "metric-val";
+          v3.textContent =
+            sleg.status === "void"
+              ? "Factor 1.00 for settlement only (original quote kept)"
+              : (fleg.quote_exact !== null ? "Active quote " + fleg.quote_exact : "No quote");
+          m3.appendChild(v3);
+
+          metrics.appendChild(m1);
+          metrics.appendChild(m2);
+          metrics.appendChild(m3);
+
+          li.appendChild(top);
+          li.appendChild(metrics);
+
+          const details = [];
+          if (sleg.result_version !== null && sleg.result_version !== undefined) {{
+            let rText = "Result v" + sleg.result_version;
+            if (sleg.supersedes_version !== null && sleg.supersedes_version !== undefined) {{
+              rText += " (supersedes v" + sleg.supersedes_version + ")";
+            }}
+            details.push(rText);
+          }}
+          if (sleg.actual_outcome) details.push("Actual: " + sleg.actual_outcome);
+          if (sleg.void_reason) details.push("Void reason: " + sleg.void_reason);
+          if (sleg.note) details.push("Note: " + sleg.note);
+          if (details.length > 0) {{
+            const p = document.createElement("p");
+            p.className = "leg-detail";
+            p.textContent = details.join(" | ");
+            li.appendChild(p);
+          }}
+
+          legsListEl.appendChild(li);
+        }}
+      }}
+    }}
+
+    document.querySelectorAll(".rev-btn").forEach((btn) => {{
+      btn.addEventListener("click", function () {{
+        showRevision(btn.getAttribute("data-settlement-version"));
+      }});
     }});
   }}
 
@@ -1020,7 +1609,7 @@ def write_page(output_dir: Path, page: str) -> Path:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Build a standalone synthetic 1X2 parlay slip demo as index.html."
+        description="Build a standalone synthetic 1X2 parlay slip demo and optional frozen replay report."
     )
     parser.add_argument("--output-dir", required=True, help="Directory for index.html.")
     parser.add_argument("--input", default=str(DEFAULT_INPUT), help="Forecast request JSON.")
@@ -1029,11 +1618,27 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--as-of", default=DEFAULT_AS_OF, dest="as_of", help="Cutoff, ISO 8601 with offset."
     )
+    parser.add_argument("--db", default=None, help="Optional SQLite ledger path for frozen slip replay.")
+    parser.add_argument("--slip-id", default=None, dest="slip_id", help="Frozen slip ID to replay (requires --db).")
+    parser.add_argument(
+        "--settlement-version",
+        type=int,
+        default=None,
+        dest="settlement_version",
+        help="Optional settlement revision number to highlight initially (requires --slip-id).",
+    )
     return parser
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if bool(args.db) != bool(args.slip_id):
+        print("error: --db and --slip-id must be provided together", file=sys.stderr)
+        return 2
+    if args.settlement_version is not None and not args.slip_id:
+        print("error: --settlement-version requires --db and --slip-id", file=sys.stderr)
+        return 2
+
     output_dir = Path(args.output_dir)
     try:
         data = build_slip_data(
@@ -1041,11 +1646,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             Path(args.schedule).resolve(),
             Path(args.quotes).resolve(),
             args.as_of,
+            db_path=Path(args.db).resolve() if args.db else None,
+            slip_id=args.slip_id,
+            settlement_version=args.settlement_version,
         )
         page = render_page(data)
         target = write_page(output_dir, page)
     except (
         SlipBuildError,
+        SlipStoreError,
         ParlayError,
         OSError,
         sqlite3.Error,
@@ -1055,9 +1664,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
+    extra = f", replay slip {args.slip_id[:12]}" if args.slip_id else ""
     print(
         f"wrote {target} ({len(data['fixtures'])} fixtures, snapshot "
-        f"{data['run']['snapshot_hash'][:12]})"
+        f"{data['run']['snapshot_hash'][:12]}{extra})"
     )
     return 0
 

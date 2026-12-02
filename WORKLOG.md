@@ -47,3 +47,7 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - The smoke path was checked against the real match-report builder from `feat/synthetic-match-report`, run from a scratch copy so that worktree was untouched: `built 1 file; artifact allowlist and loopback smoke passed`, one 17 KB `index.html` with no external requests. A publication dry run against that build prepared one file for `origin/preview` and pushed nothing.
 - GitHub Pages serves [the public demo](https://sqiftree.github.io/court-and-pitch/) from `preview` commit `0a688b5`. Its only file is `index.html`; the public response matched the built file byte for byte. The browser showed Alpha vs Gamma, synthetic replay, H/D/A of 37.50%/25.00%/37.50%, and schedule revision 1. The page fit a 390 px viewport without horizontal overflow. See the [deployment guide](docs/DEPLOY.md) for rollback.
 - The page is a synthetic replay of one match. A public URL does not make it a live forecast, a verified historical performance or a track record, and the licensed single-league source with verifiable observation times remains open M1 work.
+
+## Parlay slip requirements
+
+- Specified a mobile synthetic accumulator from selection through settlement. Quoted odds and joint model probability are separate. This changes the M4 requirements, not the deployed demo. The integrated report and deployment branches passed all 161 offline tests.

@@ -30,6 +30,11 @@ from courtpitch.parlay import (
     format_decimal_quote,
 )
 from courtpitch.schedule import schedule_at
+from courtpitch.settlement import (
+    MatchResultRevision,
+    SlipSettlement,
+    settle_slip as evaluate_slip_settlement,
+)
 
 
 class SlipStoreError(RuntimeError):
@@ -39,6 +44,23 @@ class SlipStoreError(RuntimeError):
 @dataclass(frozen=True)
 class SlipFreezeResult:
     slip: FrozenSlip
+    inserted: bool
+    skipped: bool
+
+
+@dataclass(frozen=True)
+class ResultRecordOutcome:
+    revision: MatchResultRevision
+    inserted: bool
+    skipped: bool
+
+
+@dataclass(frozen=True)
+class SettlementRecordOutcome:
+    settlement_version: int
+    supersedes_version: Optional[int]
+    evaluated_at: str
+    settlement: SlipSettlement
     inserted: bool
     skipped: bool
 
@@ -108,6 +130,60 @@ CREATE TRIGGER IF NOT EXISTS frozen_slip_legs_no_delete
 BEFORE DELETE ON frozen_slip_legs
 BEGIN
     SELECT RAISE(ABORT, 'frozen slip legs are immutable');
+END;
+
+CREATE TABLE IF NOT EXISTS result_revisions (
+    fixture_id TEXT NOT NULL,
+    result_version INTEGER NOT NULL,
+    observed_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    actual_outcome TEXT,
+    home_goals INTEGER,
+    away_goals INTEGER,
+    void_reason TEXT,
+    supersedes_version INTEGER,
+    note TEXT,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (fixture_id, result_version)
+);
+
+CREATE TRIGGER IF NOT EXISTS result_revisions_no_update
+BEFORE UPDATE ON result_revisions
+BEGIN
+    SELECT RAISE(ABORT, 'result revisions are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS result_revisions_no_delete
+BEFORE DELETE ON result_revisions
+BEGIN
+    SELECT RAISE(ABORT, 'result revisions are immutable');
+END;
+
+CREATE TABLE IF NOT EXISTS settlement_revisions (
+    slip_id TEXT NOT NULL REFERENCES frozen_slips(slip_id),
+    settlement_version INTEGER NOT NULL,
+    supersedes_version INTEGER,
+    evaluated_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    original_combined_quote_exact TEXT,
+    original_combined_quote_display TEXT,
+    settled_quote_exact TEXT,
+    settled_quote_display TEXT,
+    result_versions TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (slip_id, settlement_version)
+);
+
+CREATE TRIGGER IF NOT EXISTS settlement_revisions_no_update
+BEFORE UPDATE ON settlement_revisions
+BEGIN
+    SELECT RAISE(ABORT, 'settlement revisions are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS settlement_revisions_no_delete
+BEFORE DELETE ON settlement_revisions
+BEGIN
+    SELECT RAISE(ABORT, 'settlement revisions are immutable');
 END;
 """
 
@@ -575,3 +651,288 @@ class SlipStore:
             if loaded is not None:
                 slips.append(loaded)
         return slips
+
+    def record_result(self, revision: MatchResultRevision) -> ResultRecordOutcome:
+        """Append one immutable match result or correction revision atomically."""
+
+        if not isinstance(revision, MatchResultRevision):
+            raise SlipStoreError("record_result requires a MatchResultRevision")
+
+        payload = _canonical(revision.to_payload())
+        connection = self.connection
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            existing = connection.execute(
+                "SELECT payload FROM result_revisions "
+                "WHERE fixture_id = ? AND result_version = ?",
+                (revision.fixture_id, revision.result_version),
+            ).fetchone()
+            if existing is not None:
+                if existing["payload"] != payload:
+                    raise SlipStoreError(
+                        f"{revision.fixture_id} version {revision.result_version}: "
+                        "conflicting result revision cannot overwrite history"
+                    )
+                connection.execute("COMMIT")
+                return ResultRecordOutcome(revision=revision, inserted=False, skipped=True)
+
+            if revision.supersedes_version is not None:
+                prior = connection.execute(
+                    "SELECT 1 FROM result_revisions "
+                    "WHERE fixture_id = ? AND result_version = ?",
+                    (revision.fixture_id, revision.supersedes_version),
+                ).fetchone()
+                if prior is None:
+                    raise SlipStoreError(
+                        f"{revision.fixture_id}: supersedes_version "
+                        f"{revision.supersedes_version} does not exist"
+                    )
+
+            connection.execute(
+                "INSERT INTO result_revisions ("
+                "fixture_id, result_version, observed_at, status, actual_outcome, "
+                "home_goals, away_goals, void_reason, supersedes_version, note, payload"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    revision.fixture_id,
+                    revision.result_version,
+                    revision.observed_at,
+                    revision.status,
+                    revision.actual_outcome,
+                    revision.home_goals,
+                    revision.away_goals,
+                    revision.void_reason,
+                    revision.supersedes_version,
+                    revision.note,
+                    payload,
+                ),
+            )
+            connection.execute("COMMIT")
+        except Exception:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+
+        return ResultRecordOutcome(revision=revision, inserted=True, skipped=False)
+
+    def load_results(
+        self,
+        fixture_id: str,
+        *,
+        up_to_version: Optional[int] = None,
+    ) -> List[MatchResultRevision]:
+        """Return ordered result revisions for one fixture."""
+
+        if up_to_version is not None:
+            rows = self.connection.execute(
+                "SELECT * FROM result_revisions "
+                "WHERE fixture_id = ? AND result_version <= ? "
+                "ORDER BY result_version",
+                (fixture_id, up_to_version),
+            ).fetchall()
+        else:
+            rows = self.connection.execute(
+                "SELECT * FROM result_revisions "
+                "WHERE fixture_id = ? ORDER BY result_version",
+                (fixture_id,),
+            ).fetchall()
+        return [
+            MatchResultRevision(
+                fixture_id=row["fixture_id"],
+                result_version=row["result_version"],
+                observed_at=row["observed_at"],
+                status=row["status"],
+                actual_outcome=row["actual_outcome"],
+                home_goals=row["home_goals"],
+                away_goals=row["away_goals"],
+                void_reason=row["void_reason"],
+                supersedes_version=row["supersedes_version"],
+                note=row["note"],
+            )
+            for row in rows
+        ]
+
+    def settle_slip(
+        self,
+        slip_id: str,
+        *,
+        evaluated_at: Union[str, datetime],
+        result_versions: Optional[Mapping[str, int]] = None,
+    ) -> SettlementRecordOutcome:
+        """Evaluate a frozen slip and append an immutable settlement revision."""
+
+        eval_iso = iso_utc(_instant(evaluated_at, "evaluated_at"))
+        connection = self.connection
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            frozen = self._load_slip_in_tx(slip_id)
+            if frozen is None:
+                raise SlipStoreError(f"{slip_id}: frozen slip not found")
+
+            results_map: Dict[str, MatchResultRevision] = {}
+            for leg in frozen.legs:
+                requested_version = (
+                    result_versions.get(leg.fixture_id)
+                    if result_versions is not None
+                    else None
+                )
+                if requested_version is not None:
+                    row = connection.execute(
+                        "SELECT * FROM result_revisions "
+                        "WHERE fixture_id = ? AND result_version = ?",
+                        (leg.fixture_id, requested_version),
+                    ).fetchone()
+                    if row is None:
+                        raise SlipStoreError(
+                            f"{leg.fixture_id}: result version {requested_version} not found"
+                        )
+                else:
+                    row = connection.execute(
+                        "SELECT * FROM result_revisions "
+                        "WHERE fixture_id = ? ORDER BY result_version DESC LIMIT 1",
+                        (leg.fixture_id,),
+                    ).fetchone()
+                if row is not None:
+                    results_map[leg.fixture_id] = MatchResultRevision(
+                        fixture_id=row["fixture_id"],
+                        result_version=row["result_version"],
+                        observed_at=row["observed_at"],
+                        status=row["status"],
+                        actual_outcome=row["actual_outcome"],
+                        home_goals=row["home_goals"],
+                        away_goals=row["away_goals"],
+                        void_reason=row["void_reason"],
+                        supersedes_version=row["supersedes_version"],
+                        note=row["note"],
+                    )
+
+            settlement = evaluate_slip_settlement(frozen, results_map)
+            versions_json = _canonical(dict(settlement.result_versions))
+            payload_json = _canonical(settlement.to_payload())
+
+            latest = connection.execute(
+                "SELECT * FROM settlement_revisions "
+                "WHERE slip_id = ? ORDER BY settlement_version DESC LIMIT 1",
+                (slip_id,),
+            ).fetchone()
+            if latest is not None and latest["result_versions"] == versions_json:
+                if latest["payload"] != payload_json:
+                    raise SlipStoreError(
+                        f"{slip_id}: conflicting settlement payload for result versions {versions_json}"
+                    )
+                connection.execute("COMMIT")
+                return SettlementRecordOutcome(
+                    settlement_version=latest["settlement_version"],
+                    supersedes_version=latest["supersedes_version"],
+                    evaluated_at=latest["evaluated_at"],
+                    settlement=settlement,
+                    inserted=False,
+                    skipped=True,
+                )
+
+            next_version = 1 if latest is None else latest["settlement_version"] + 1
+            supersedes = None if latest is None else latest["settlement_version"]
+
+            connection.execute(
+                "INSERT INTO settlement_revisions ("
+                "slip_id, settlement_version, supersedes_version, evaluated_at, status, "
+                "original_combined_quote_exact, original_combined_quote_display, "
+                "settled_quote_exact, settled_quote_display, result_versions, payload"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    slip_id,
+                    next_version,
+                    supersedes,
+                    eval_iso,
+                    settlement.status,
+                    settlement.original_combined_quote_exact,
+                    settlement.original_combined_quote_display,
+                    settlement.settled_quote_exact,
+                    settlement.settled_quote_display,
+                    versions_json,
+                    payload_json,
+                ),
+            )
+            connection.execute("COMMIT")
+        except Exception:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+
+        return SettlementRecordOutcome(
+            settlement_version=next_version,
+            supersedes_version=supersedes,
+            evaluated_at=eval_iso,
+            settlement=settlement,
+            inserted=True,
+            skipped=False,
+        )
+
+    def load_settlement_history(self, slip_id: str) -> List[Dict[str, Any]]:
+        """Return every settlement revision for ``slip_id`` in chronological version order."""
+
+        rows = self.connection.execute(
+            "SELECT * FROM settlement_revisions WHERE slip_id = ? ORDER BY settlement_version",
+            (slip_id,),
+        ).fetchall()
+        history: List[Dict[str, Any]] = []
+        for row in rows:
+            body = json.loads(row["payload"])
+            history.append(
+                {
+                    "settlement_version": row["settlement_version"],
+                    "supersedes_version": row["supersedes_version"],
+                    "evaluated_at": row["evaluated_at"],
+                    **body,
+                }
+            )
+        return history
+
+    def load_replay_report(
+        self,
+        slip_id: str,
+        *,
+        settlement_version: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Build a complete replay payload for one frozen slip and its history."""
+
+        frozen = self._load_slip_in_tx(slip_id)
+        if frozen is None:
+            raise SlipStoreError(f"{slip_id}: frozen slip not found")
+
+        history = self.load_settlement_history(slip_id)
+        result_history = {
+            leg.fixture_id: [rev.to_payload() for rev in self.load_results(leg.fixture_id)]
+            for leg in frozen.legs
+        }
+
+        if settlement_version is not None:
+            current = next(
+                (item for item in history if item["settlement_version"] == settlement_version),
+                None,
+            )
+            if current is None:
+                raise SlipStoreError(
+                    f"{slip_id}: settlement version {settlement_version} not found"
+                )
+        elif history:
+            current = history[-1]
+        else:
+            pending_eval = evaluate_slip_settlement(frozen, {})
+            current = {
+                "settlement_version": 0,
+                "supersedes_version": None,
+                "evaluated_at": frozen.frozen_at,
+                **pending_eval.to_payload(),
+            }
+
+        return {
+            "slip": frozen.to_payload(),
+            "current_settlement": current,
+            "settlement_history": history,
+            "result_history": result_history,
+        }

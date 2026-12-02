@@ -1,0 +1,25 @@
+{
+  "source": "synthetic-sample",
+  "observed_at": "2025-09-01T11:55:00+07:00",
+  "market": "1X2",
+  "market_rule": "Football 1X2 normal time plus injury time",
+  "synthetic": true,
+  "fixtures": [
+    {
+      "fixture_id": "SYN-UP-U1",
+      "quotes": {
+        "H": "2.00",
+        "D": "3.40",
+        "A": "3.20"
+      }
+    },
+    {
+      "fixture_id": "SYN-UP-U2",
+      "quotes": {
+        "H": "4.10",
+        "D": "3.30",
+        "A": "1.50"
+      }
+    }
+  ]
+}

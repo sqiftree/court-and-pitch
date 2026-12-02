@@ -51,3 +51,11 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 ## Parlay slip requirements
 
 - Specified a mobile synthetic accumulator from selection through settlement. Quoted odds and joint model probability are separate. This changes the M4 requirements, not the deployed demo. The integrated report and deployment branches passed all 161 offline tests.
+
+## M4: synthetic two-fixture 1X2 parlay slip
+
+- Mes added `courtpitch/parlay.py`, `data/synthetic_quotes.json` and `build_slip_demo.py` for the first M4 vertical slice (Build and Review across two distinct synthetic pre-match 1X2 fixtures: `SYN-UP-U1` Alpha vs Gamma and `SYN-UP-U2` Beta vs Delta).
+- Selections carry frozen forecast probabilities separately from synthetic sample decimal quotes (`source`, `observed_at` in UTC, `market_rule`, `synthetic: true`). Double-tapping the same outcome is idempotent, selecting another 1X2 outcome on the same fixture replaces the leg in place, and removing legs updates the count, single/accumulator state and combined quote.
+- Offline acceptance example verified by tests: Alpha win (`2.00`) and Delta win (`1.50`) produce combined synthetic decimal quote `3.00`, while combined win probability stays `not_estimable` with Frechet bounds `[0.0, 0.375]` (no independence assumption). If any leg has a missing quote, the selection stays visible and the combined quote is omitted.
+- Freeze and settlement slices remain separate future work; no staking, payout, bet placement or live odds exist.
+- Verification: `python3 -m unittest discover -s tests` passed all 177 offline tests (including 16 new parlay and slip builder tests, plus `tools/smoke_preview.py --builder build_slip_demo.py --dry-run` allowlist and loopback HTTP 200 check). Interactive desktop/mobile browser click-through was not run in this headless session because neither Chrome DevTools MCP nor a local Chromium/Node runtime was available; run `python3 tools/smoke_preview.py --builder build_slip_demo.py` locally to inspect the mobile/desktop UI.

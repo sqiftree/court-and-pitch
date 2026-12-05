@@ -152,6 +152,17 @@ class BuildSlipDemoTest(unittest.TestCase):
         self.assertIsNone(u2["quotes"]["A"]["decimal_quote"])
         self.assertIn("No quote", html)
 
+    def test_inlined_css_and_js_assets_produce_single_html_and_preserve_export(self) -> None:
+        css_src = (ROOT / "courtpitch" / "assets" / "slip_demo.css").read_text(encoding="utf-8").strip()
+        js_src = (ROOT / "courtpitch" / "assets" / "slip_demo.js").read_text(encoding="utf-8").strip()
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "slip"
+            html = self.build(output)
+            self.assertEqual(sorted(p.name for p in output.iterdir()), ["index.html"])
+        self.assertIn(css_src, html)
+        self.assertIn(js_src, html)
+        self.assertIn("module.exports = { computeCombinedQuote: computeCombinedQuote };", html)
+
     def test_smoke_preview_accepts_slip_builder(self) -> None:
         result = subprocess.run(
             [

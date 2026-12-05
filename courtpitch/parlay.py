@@ -23,23 +23,63 @@ pre-match football 1X2 fixtures:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
 from courtpitch.forecast import Forecast
 
 OUTCOMES: Tuple[str, ...] = ("H", "D", "A")
 DEFAULT_MARKET = "1X2"
+DEFAULT_RULE_VERSION = "m4-sandbox-1x2-v1"
+DEFAULT_QUOTE_VERSION = "v1"
 PROB_TOLERANCE = 1e-9
 
 
 class ParlayError(ValueError):
     """Raised when a quote, fixture option, or selection violates slip rules."""
+
+
+@dataclass(frozen=True)
+class QuoteChange:
+    """Old and new synthetic quote values surfaced when a draft quote drifts."""
+
+    fixture_id: str
+    outcome: str
+    old_quote: Optional[str]
+    new_quote: Optional[str]
+    old_quote_version: Optional[str]
+    new_quote_version: Optional[str]
+
+    def to_payload(self) -> Dict[str, Any]:
+        return {
+            "fixture_id": self.fixture_id,
+            "outcome": self.outcome,
+            "old_quote": self.old_quote,
+            "new_quote": self.new_quote,
+            "old_quote_version": self.old_quote_version,
+            "new_quote_version": self.new_quote_version,
+        }
+
+
+class DraftQuoteDriftError(ParlayError):
+    """Raised when freezing a draft whose quotes changed without acknowledgement."""
+
+    def __init__(self, changes: Tuple[QuoteChange, ...], message: Optional[str] = None) -> None:
+        self.changes = tuple(changes)
+        summary = ", ".join(
+            f"{c.fixture_id}.{c.outcome}: {c.old_quote or 'missing'} -> {c.new_quote or 'missing'}"
+            for c in self.changes
+        )
+        super().__init__(
+            message
+            or f"draft quotes changed since review and require explicit acknowledgement ({summary})"
+        )
 
 
 def _parse_utc_iso(value: Any, field: str) -> str:
@@ -133,6 +173,7 @@ class SyntheticQuote:
     market_rule: str
     synthetic: bool = True
     market: str = DEFAULT_MARKET
+    quote_version: str = DEFAULT_QUOTE_VERSION
 
     def __post_init__(self) -> None:
         if not isinstance(self.fixture_id, str) or not self.fixture_id.strip():
@@ -147,6 +188,8 @@ class SyntheticQuote:
             raise ParlayError("quote market_rule must be a non-empty string")
         if self.market != DEFAULT_MARKET:
             raise ParlayError(f"only {DEFAULT_MARKET} market is supported, got {self.market!r}")
+        if not isinstance(self.quote_version, str) or not self.quote_version.strip():
+            raise ParlayError("quote_version must be a non-empty string")
         normalized_observed = _parse_utc_iso(self.observed_at, "observed_at")
         parsed_quote = _parse_decimal_quote(self.decimal_quote, "decimal_quote")
         object.__setattr__(self, "observed_at", normalized_observed)
@@ -167,6 +210,7 @@ class SyntheticQuote:
                 if self.decimal_quote is not None
                 else None
             ),
+            "quote_version": self.quote_version,
             "source": self.source,
             "observed_at": self.observed_at,
             "market_rule": self.market_rule,
@@ -242,6 +286,10 @@ class SlipLeg:
     prediction_id: str
     model_probability: float
     quote: Optional[SyntheticQuote]
+    schedule_revision: Optional[int] = None
+    as_of: Optional[str] = None
+    snapshot_hash: Optional[str] = None
+    mode: str = "synthetic"
 
     def to_payload(self) -> Dict[str, Any]:
         return {
@@ -253,9 +301,129 @@ class SlipLeg:
             "outcome": self.outcome,
             "pick_label": self.pick_label,
             "prediction_id": self.prediction_id,
+            "fixture_revision": self.schedule_revision,
             "model_probability": self.model_probability,
             "quote": self.quote.to_payload() if self.quote is not None else None,
         }
+
+
+@dataclass(frozen=True)
+class FrozenSlipLeg:
+    """Immutable snapshot of one frozen slip leg."""
+
+    fixture_id: str
+    home: str
+    away: str
+    kickoff: str
+    market: str
+    outcome: str
+    pick_label: str
+    prediction_id: str
+    fixture_revision: Optional[int]
+    model_probability: float
+    quote_exact: Optional[str]
+    quote_display: Optional[str]
+    quote_version: Optional[str]
+    quote_source: Optional[str]
+    quote_observed_at: Optional[str]
+    market_rule: Optional[str]
+
+    def to_payload(self) -> Dict[str, Any]:
+        return {
+            "fixture_id": self.fixture_id,
+            "home": self.home,
+            "away": self.away,
+            "kickoff": self.kickoff,
+            "market": self.market,
+            "outcome": self.outcome,
+            "pick_label": self.pick_label,
+            "prediction_id": self.prediction_id,
+            "fixture_revision": self.fixture_revision,
+            "model_probability": self.model_probability,
+            "quote_exact": self.quote_exact,
+            "quote_display": self.quote_display,
+            "quote_version": self.quote_version,
+            "quote_source": self.quote_source,
+            "quote_observed_at": self.quote_observed_at,
+            "market_rule": self.market_rule,
+        }
+
+
+@dataclass(frozen=True)
+class FrozenSlip:
+    """Immutable frozen slip persisted in SQLite and retrieved by ID."""
+
+    slip_id: str
+    cutoff: str
+    frozen_at: str
+    replay: bool
+    mode: str
+    rule_version: str
+    snapshot_hash: str
+    legs: Tuple[FrozenSlipLeg, ...]
+    combined_quote_exact: Optional[str]
+    combined_quote_display: Optional[str]
+    joint_probability: Optional[float]
+    joint_probability_status: str
+    joint_probability_bounds: Optional[Tuple[float, float]]
+
+    def to_payload(self) -> Dict[str, Any]:
+        return {
+            "slip_id": self.slip_id,
+            "cutoff": self.cutoff,
+            "frozen_at": self.frozen_at,
+            "replay": self.replay,
+            "mode": self.mode,
+            "rule_version": self.rule_version,
+            "snapshot_hash": self.snapshot_hash,
+            "leg_count": len(self.legs),
+            "slip_type": "single" if len(self.legs) == 1 else "accumulator",
+            "combined_quote_exact": self.combined_quote_exact,
+            "combined_quote_display": self.combined_quote_display,
+            "joint_probability": self.joint_probability,
+            "joint_probability_status": self.joint_probability_status,
+            "joint_probability_bounds": (
+                list(self.joint_probability_bounds)
+                if self.joint_probability_bounds is not None
+                else None
+            ),
+            "legs": [leg.to_payload() for leg in self.legs],
+        }
+
+
+def compute_slip_id(
+    *,
+    cutoff: str,
+    mode: str,
+    rule_version: str,
+    snapshot_hash: str,
+    legs: Iterable[FrozenSlipLeg],
+) -> str:
+    """Compute a stable SHA-256 identity matching Court and Pitch conventions."""
+
+    canonical_legs = [
+        {
+            "fixture_id": leg.fixture_id,
+            "market": leg.market,
+            "outcome": leg.outcome,
+            "prediction_id": leg.prediction_id,
+            "fixture_revision": leg.fixture_revision,
+            "quote_exact": leg.quote_exact,
+            "quote_version": leg.quote_version,
+        }
+        for leg in sorted(legs, key=lambda item: (item.fixture_id, item.market, item.outcome))
+    ]
+    identity = {
+        "cutoff": cutoff,
+        "mode": mode,
+        "rule_version": rule_version,
+        "snapshot_hash": snapshot_hash,
+        "legs": canonical_legs,
+    }
+    encoded = json.dumps(
+        identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -295,10 +463,12 @@ class SlipReview:
 
 
 class ParlaySlip:
-    """Mutable draft slip for selecting, replacing, and removing 1X2 legs."""
+    """Mutable draft slip for selecting, replacing, reviewing, and removing 1X2 legs."""
 
     def __init__(self) -> None:
         self._legs: List[SlipLeg] = []
+        self._reviewed: bool = False
+        self._pending_quote_changes: Tuple[QuoteChange, ...] = ()
 
     @property
     def legs(self) -> Tuple[SlipLeg, ...]:
@@ -316,6 +486,109 @@ class ParlaySlip:
         if count == 1:
             return "single"
         return "accumulator"
+
+    @property
+    def is_reviewed(self) -> bool:
+        return self._reviewed and not self._pending_quote_changes and bool(self._legs)
+
+    @property
+    def requires_review(self) -> bool:
+        return bool(self._pending_quote_changes)
+
+    @property
+    def pending_quote_changes(self) -> Tuple[QuoteChange, ...]:
+        return self._pending_quote_changes
+
+    def mark_reviewed(self) -> SlipReview:
+        """Mark the current draft slip as reviewed for freezing."""
+
+        if not self._legs:
+            raise ParlayError("cannot review an empty slip")
+        if self._pending_quote_changes:
+            raise DraftQuoteDriftError(self._pending_quote_changes)
+        self._reviewed = True
+        return self.review()
+
+    def refresh_quotes(
+        self,
+        updated_options: Union[Mapping[str, FixtureOption], Iterable[FixtureOption]],
+    ) -> Tuple[QuoteChange, ...]:
+        """Refresh draft quotes against updated fixture options.
+
+        Any quote change invalidates prior review, records old and new values,
+        and requires explicit acknowledgement before freezing.
+        """
+
+        if isinstance(updated_options, Mapping):
+            options_by_id = dict(updated_options)
+        else:
+            options_by_id = {option.fixture_id: option for option in updated_options}
+
+        changes: List[QuoteChange] = []
+        updated_legs: List[SlipLeg] = []
+        for leg in self._legs:
+            option = options_by_id.get(leg.fixture_id)
+            if option is None:
+                updated_legs.append(leg)
+                continue
+            new_quote = option.quotes.get(leg.outcome)
+            old_exact = (
+                exact_decimal_quote(leg.quote.decimal_quote)
+                if leg.quote is not None and leg.quote.decimal_quote is not None
+                else None
+            )
+            new_exact = (
+                exact_decimal_quote(new_quote.decimal_quote)
+                if new_quote is not None and new_quote.decimal_quote is not None
+                else None
+            )
+            old_version = leg.quote.quote_version if leg.quote is not None else None
+            new_version = new_quote.quote_version if new_quote is not None else None
+
+            if old_exact != new_exact or old_version != new_version:
+                changes.append(
+                    QuoteChange(
+                        fixture_id=leg.fixture_id,
+                        outcome=leg.outcome,
+                        old_quote=old_exact,
+                        new_quote=new_exact,
+                        old_quote_version=old_version,
+                        new_quote_version=new_version,
+                    )
+                )
+            updated_legs.append(
+                SlipLeg(
+                    fixture_id=leg.fixture_id,
+                    home=leg.home,
+                    away=leg.away,
+                    kickoff=leg.kickoff,
+                    market=leg.market,
+                    outcome=leg.outcome,
+                    pick_label=leg.pick_label,
+                    prediction_id=leg.prediction_id,
+                    model_probability=leg.model_probability,
+                    quote=new_quote,
+                    schedule_revision=leg.schedule_revision,
+                    as_of=leg.as_of,
+                    snapshot_hash=leg.snapshot_hash,
+                    mode=leg.mode,
+                )
+            )
+
+        self._legs = updated_legs
+        if changes:
+            self._reviewed = False
+            self._pending_quote_changes = tuple(changes)
+        return tuple(changes)
+
+    def acknowledge_quote_changes(self) -> SlipReview:
+        """Explicitly acknowledge surfaced draft quote changes and re-approve review."""
+
+        if not self._legs:
+            raise ParlayError("cannot acknowledge changes on an empty slip")
+        self._pending_quote_changes = ()
+        self._reviewed = True
+        return self.review()
 
     def select(self, fixture: FixtureOption, outcome: str) -> str:
         """Select a 1X2 outcome for ``fixture``.
@@ -342,6 +615,10 @@ class ParlaySlip:
             prediction_id=fixture.prediction_id,
             model_probability=fixture.probs[outcome],
             quote=fixture.quotes.get(outcome),
+            schedule_revision=fixture.schedule_revision,
+            as_of=fixture.as_of,
+            snapshot_hash=fixture.snapshot_hash,
+            mode=fixture.mode,
         )
 
         for index, existing in enumerate(self._legs):
@@ -349,9 +626,13 @@ class ParlaySlip:
                 if existing.outcome == outcome:
                     return "unchanged"
                 self._legs[index] = new_leg
+                self._reviewed = False
+                self._pending_quote_changes = ()
                 return "replaced"
 
         self._legs.append(new_leg)
+        self._reviewed = False
+        self._pending_quote_changes = ()
         return "added"
 
     def remove(self, fixture_id: str) -> bool:
@@ -360,6 +641,8 @@ class ParlaySlip:
         for index, existing in enumerate(self._legs):
             if existing.fixture_id == fixture_id:
                 del self._legs[index]
+                self._reviewed = False
+                self._pending_quote_changes = ()
                 return True
         return False
 
@@ -367,6 +650,8 @@ class ParlaySlip:
         """Remove all selections from the draft slip."""
 
         self._legs.clear()
+        self._reviewed = False
+        self._pending_quote_changes = ()
 
     def review(self) -> SlipReview:
         """Compute the review summary without inventing a joint model probability."""
@@ -437,6 +722,7 @@ def load_synthetic_quotes(path: Path | str) -> Dict[str, Dict[str, SyntheticQuot
         raise ParlayError("synthetic quotes file must contain a JSON object")
 
     source = payload.get("source")
+    quote_version = payload.get("quote_version", DEFAULT_QUOTE_VERSION)
     observed_at = payload.get("observed_at")
     market = payload.get("market", DEFAULT_MARKET)
     market_rule = payload.get("market_rule")
@@ -463,6 +749,7 @@ def load_synthetic_quotes(path: Path | str) -> Dict[str, Dict[str, SyntheticQuot
             raise ParlayError(f"quotes for {fixture_id} must be an object")
 
         entry_source = entry.get("source", source)
+        entry_version = entry.get("quote_version", quote_version)
         entry_observed = entry.get("observed_at", observed_at)
         entry_market = entry.get("market", market)
         entry_rule = entry.get("market_rule", market_rule)
@@ -482,6 +769,7 @@ def load_synthetic_quotes(path: Path | str) -> Dict[str, Dict[str, SyntheticQuot
                 market_rule=entry_rule,
                 synthetic=True,
                 market=entry_market,
+                quote_version=entry_version,
             )
         result[fixture_id] = fixture_quotes
 

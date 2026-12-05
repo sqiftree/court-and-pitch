@@ -51,3 +51,18 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 ## Parlay slip requirements
 
 - Specified a mobile synthetic accumulator from selection through settlement. Quoted odds and joint model probability are separate. This changes the M4 requirements, not the deployed demo. The integrated report and deployment branches passed all 161 offline tests.
+
+## M4: synthetic two-fixture 1X2 parlay slip
+
+- Mes added `courtpitch/parlay.py`, `data/synthetic_quotes.json` and `build_slip_demo.py` for the first M4 vertical slice (Build and Review across two distinct synthetic pre-match 1X2 fixtures: `SYN-UP-U1` Alpha vs Gamma and `SYN-UP-U2` Beta vs Delta).
+- Selections carry frozen forecast probabilities separately from synthetic sample decimal quotes (`source`, `observed_at` in UTC, `market_rule`, `synthetic: true`). Double-tapping the same outcome is idempotent, selecting another 1X2 outcome on the same fixture replaces the leg in place, and removing legs updates the count, single/accumulator state and combined quote.
+- Offline acceptance example verified by tests: Alpha win (`2.00`) and Delta win (`1.50`) produce combined synthetic decimal quote `3.00`, while combined win probability stays `not_estimable` with Frechet bounds `[0.0, 0.375]` (no independence assumption). If any leg has a missing quote, the selection stays visible and the combined quote is omitted.
+- Freeze and settlement slices remain separate future work; no staking, payout, bet placement or live odds exist.
+- Verification: `python3 -m unittest discover -s tests` passed all 177 offline tests (including 16 new parlay and slip builder tests, plus `tools/smoke_preview.py --builder build_slip_demo.py --dry-run` allowlist and loopback HTTP 200 check). Interactive desktop/mobile browser click-through was not run in this headless session because neither Chrome DevTools MCP nor a local Chromium/Node runtime was available; run `python3 tools/smoke_preview.py --builder build_slip_demo.py` locally to inspect the mobile/desktop UI.
+
+## M4: exact quote arithmetic in the parlay slip
+
+- The page multiplied the two-decimal display strings, so a stored quote such as `1.235` was shown as `1.24` and also multiplied as `1.24`. Two such legs produced `1.54` in the browser while the Python review, which multiplies the stored quotes and rounds once, reported `1.53`.
+- Quote payloads now carry `decimal_quote_exact` (the stored value as a plain decimal string) beside the unchanged two-decimal `decimal_quote` display string. The client parses both legs' exact strings into BigInt units and scales, multiplies them and rounds half up once to two decimals, so display rounding no longer feeds the combined quote. A missing quote still omits the combined quote.
+- Regression coverage in `tests/test_slip_quote_parity.py` extracts the inline script that ships in `index.html` and runs it under Node.js against every H/D/A two-leg combination for the sample quotes and for a fixture set with three-decimal quotes, comparing each result with `ParlaySlip.review()`. It also pins the `1.24` display against the `1.235` exact value, the `1.53` combined quote for `1.235 x 1.235`, and the missing-quote branch. The suite skips the client cases only when Node.js is absent.
+- Verification: `python3 -m unittest discover -s tests` passed all 184 offline tests. Nothing was committed or pushed.

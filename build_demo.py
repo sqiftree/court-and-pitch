@@ -310,13 +310,13 @@ def build_report(
     replay = bool(run["replay"])
     if replay:
         status_note = (
-            f"Frozen at {frozen_at}, which is after kickoff, so this is a synthetic "
-            "replay and not an on-time forecast."
+            f"Forecast run recorded at {frozen_at}, after kickoff, so this page "
+            "is a synthetic replay and not an on-time forecast."
         )
     else:
         status_note = (
-            f"Frozen at {frozen_at}, before kickoff, so this is a pre-kickoff "
-            "forecast for a synthetic fixture."
+            f"Forecast run recorded at {frozen_at}, before kickoff, so this is a "
+            "pre-kickoff forecast for a synthetic fixture."
         )
 
     return {
@@ -796,7 +796,7 @@ def render_page(data: Mapping[str, Any]) -> str:
         <dl class="meta">
           <div><dt>Mode</dt><dd><span class="pill">{html.escape(str(run["mode"]))}</span></dd></div>
           <div><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(run["as_of"])}</dd></div>
-          <div><dt>Frozen at (UTC)</dt><dd class="mono">{_stamp(run["frozen_at"])}</dd></div>
+          <div><dt>Run recorded at (UTC)</dt><dd class="mono">{_stamp(run["frozen_at"])}</dd></div>
           <div><dt>Snapshot hash</dt><dd class="mono"><span class="hash">{_iso(run["snapshot_hash"])}</span></dd></div>
           <div><dt>Prediction ID</dt><dd class="mono"><span class="hash">{_iso(prediction["prediction_id"])}</span></dd></div>
           <div><dt>Fixture revision</dt><dd class="mono">{schedule["revision"]} ({html.escape(str(schedule["status"]))})</dd></div>

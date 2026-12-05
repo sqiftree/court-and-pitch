@@ -188,6 +188,10 @@ class SlipLifecycleCliAndReportTest(unittest.TestCase):
             self.assertIn("Official match sheet corrected disallowed home goal", html)
             self.assertIn("run_slip.py", html)
             self.assertIn("does not write", html.lower())
+            self.assertIn("Synthetic replay", html)
+            self.assertIn("rebuilt after kickoff", html)
+            self.assertIn("simulated scenario timestamps", html)
+            self.assertIn("on the simulated scenario clock", html)
 
             data = embedded_slip_data(html)
             self.assertIsNotNone(data["replay_report"])

@@ -232,15 +232,26 @@ def build_slip_data(
 
     replay = bool(run["replay"])
     frozen_at = run["frozen_at"]
+    scenario_freeze = None
+    if replay_report is not None:
+        scenario_slip = replay_report.get("slip") or {}
+        scenario_freeze = scenario_slip.get("frozen_at")
     if replay:
         status_note = (
-            f"Frozen at {frozen_at}, which is after kickoff, so this is a synthetic "
-            "replay and not an on-time forecast."
+            f"Forecast run recorded at {frozen_at}, after kickoff, so this page "
+            "is a synthetic replay and not an on-time forecast."
         )
+        if scenario_freeze:
+            status_note += (
+                f" The slip itself was frozen at {scenario_freeze} on the "
+                "simulated scenario clock."
+            )
+        else:
+            status_note += " Slip timestamps use the simulated scenario clock."
     else:
         status_note = (
-            f"Frozen at {frozen_at}, before kickoff, so this is a pre-kickoff "
-            "forecast for synthetic fixtures."
+            f"Forecast run recorded at {frozen_at}, before kickoff, so this is a "
+            "pre-kickoff forecast for synthetic fixtures."
         )
 
     return {
@@ -303,7 +314,9 @@ def _status_pill_class(status: str) -> str:
     return "pill warn"
 
 
-def _replay_section_html(replay_report: Optional[Mapping[str, Any]]) -> str:
+def _replay_section_html(
+    replay_report: Optional[Mapping[str, Any]], page_replay: bool = False
+) -> str:
     if replay_report is None:
         return ""
 
@@ -314,7 +327,22 @@ def _replay_section_html(replay_report: Optional[Mapping[str, Any]]) -> str:
 
     slip_id = str(slip["slip_id"])
     is_replay = bool(slip.get("replay"))
-    mode_badge = "Synthetic replay" if is_replay else "Pre-kickoff synthetic freeze"
+    # A slip frozen against a simulated pre-kickoff clock can still belong to a
+    # page rebuilt after kickoff. In that case the whole artifact is a
+    # reconstruction and must not advertise itself as an on-time forecast.
+    reconstructed = page_replay and not is_replay
+    mode_badge = (
+        "Synthetic replay" if (is_replay or reconstructed) else "Pre-kickoff synthetic freeze"
+    )
+    reconstruction_note = (
+        '<p class="muted recon-note" style="margin:0.35rem 0 0;font-size:0.82rem;">'
+        "This page was rebuilt after kickoff. The freeze and settlement times below "
+        "are simulated scenario timestamps from an offline reconstruction, not "
+        "records observed at those times."
+        "</p>"
+        if reconstructed
+        else ""
+    )
     status = str(current["status"])
     orig_quote = slip.get("combined_quote_display") or "Not shown"
     settled_quote = current.get("settled_quote_display") or "Not shown"
@@ -465,10 +493,10 @@ def _replay_section_html(replay_report: Optional[Mapping[str, Any]]) -> str:
           <p class="muted" style="margin:0.25rem 0 0;font-size:0.84rem;">
             Persistence occurs offline in SQLite via <span class="mono">run_slip.py</span>.
             This standalone HTML artifact is read-only and does not write to a database.
-          </p>
+          </p>{reconstruction_note}
         </div>
         <div class="slip-badges">
-          <span class="pill {'warn' if is_replay else ''}">{html.escape(mode_badge)}</span>
+          <span class="pill {'warn' if (is_replay or reconstructed) else ''}">{html.escape(mode_badge)}</span>
           <span class="{_status_pill_class(status)}" id="replay-status-badge">{html.escape(status)}</span>
         </div>
       </div>
@@ -581,7 +609,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     note = str(run.get("status_note", ""))
 
     data_json = json.dumps(data, ensure_ascii=False, indent=2).replace("</", "<\\/")
-    replay_html = _replay_section_html(replay_report)
+    replay_html = _replay_section_html(replay_report, page_replay=replay)
     inline_css = _load_inline_asset(SLIP_CSS_PATH, "</style>")
     inline_js = _load_inline_asset(SLIP_JS_PATH, "</script>")
 
@@ -674,7 +702,7 @@ def render_page(data: Mapping[str, Any]) -> str:
       <dl class="meta">
         <div><dt>Mode</dt><dd><span class="pill">{html.escape(str(run["mode"]))}</span></dd></div>
         <div><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(run["as_of"])}</dd></div>
-        <div><dt>Frozen at (UTC)</dt><dd class="mono">{_stamp(run["frozen_at"])}</dd></div>
+        <div><dt>Run recorded at (UTC)</dt><dd class="mono">{_stamp(run["frozen_at"])}</dd></div>
         <div><dt>Snapshot hash</dt><dd class="mono">{html.escape(str(run["snapshot_hash"]))}</dd></div>
         <div><dt>Quote source</dt><dd class="mono">{html.escape(str(quote_meta.get("source", "synthetic-sample")))} ({html.escape(str(quote_meta.get("quote_version", "v1")))}, synthetic only)</dd></div>
         <div><dt>Quote observed (UTC)</dt><dd class="mono">{_stamp(quote_meta.get("observed_at"))}</dd></div>

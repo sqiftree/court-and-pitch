@@ -179,6 +179,66 @@ class BuildSlipDemoTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("artifact allowlist and loopback smoke passed", result.stdout)
 
+    def test_slip_page_embeds_assistant_and_clickable_evidence_anchors_in_draft_and_replay(self) -> None:
+        from courtpitch.assistant import answer_question, suggested_questions
+
+        with tempfile.TemporaryDirectory() as temporary:
+            draft_dir = Path(temporary) / "draft"
+            draft_html = self.build(draft_dir)
+            draft_data = embedded_slip_data(draft_html)
+
+            self.assertIn('id="ask-form"', draft_html)
+            self.assertIn('id="ask-input"', draft_html)
+            self.assertIn("Ask this report", draft_html)
+            self.assertIn("CourtPitchAssistant", draft_html)
+            self.assertIn(":target", draft_html)
+
+            draft_probes = list(suggested_questions(draft_data)) + [
+                "What is the Delta win probability?",
+                "How many matches are in the history?",
+                "What is the schedule revision?",
+                "What mode is this run?",
+            ]
+            for question in draft_probes:
+                res = answer_question(question, draft_data)
+                self.assertFalse(res["abstain"], question)
+                for link in res["citation_links"]:
+                    anchor_id = link["href"].lstrip("#")
+                    self.assertIn(f'id="{anchor_id}"', draft_html, f"draft missing {link['field']}")
+
+            # Also build with an embedded frozen slip replay via run_slip.py demo-lifecycle.
+            db_path = Path(temporary) / "slips.sqlite"
+            replay_dir = Path(temporary) / "replay"
+            lifecycle = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "run_slip.py"),
+                    "demo-lifecycle",
+                    "--db",
+                    str(db_path),
+                    "--output-dir",
+                    str(replay_dir),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(lifecycle.returncode, 0, lifecycle.stderr)
+            replay_html = (replay_dir / "index.html").read_text(encoding="utf-8")
+            replay_data = embedded_slip_data(replay_html)
+
+            replay_probes = list(suggested_questions(replay_data)) + [
+                "What is the combined win probability?",
+                "What is the slip settlement status?",
+                "Why was a leg void?",
+            ]
+            for question in replay_probes:
+                res = answer_question(question, replay_data)
+                self.assertFalse(res["abstain"], question)
+                for link in res["citation_links"]:
+                    anchor_id = link["href"].lstrip("#")
+                    self.assertIn(f'id="{anchor_id}"', replay_html, f"replay missing {link['field']}")
+
 
 if __name__ == "__main__":
     unittest.main()

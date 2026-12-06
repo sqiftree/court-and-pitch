@@ -102,3 +102,9 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - The README command was executed exactly as written (`--db build/slips.sqlite --output-dir build/synthetic-parlay-slip`) in a clean checkout and reproduced the documented JSON: original quote `3.00`, rev 1 `pending`, rev 2 `won` `2.00`, rev 3 `lost`.
 - Verification: `python3 -m unittest discover -s tests` ran 208 tests, all passed. Docs-only change, no runtime code touched.
 
+## CI: end-to-end slip coverage in the offline workflow
+
+- The offline workflow only ran the unittest suite and `run_baseline.py`, so the M4 slip lifecycle CLI and the slip report builder had no end-to-end coverage in CI: regressions in `run_slip.py` or the static report build would only surface in manual checks.
+- Added two steps to `.github/workflows/offline.yml`: `run_slip.py demo-lifecycle` (fresh SQLite ledger at `build/slips.sqlite`, report at `build/synthetic-parlay-slip`) and `tools/smoke_preview.py --builder build_slip_demo.py --dry-run` (artifact allowlist plus loopback HTTP check for the slip page).
+- Both commands were verified locally against clean output paths (slip `800553ab...`, original quote `3.00`; smoke reported "built 1 file; artifact allowlist and loopback smoke passed"), and the PR run executed the new steps on GitHub's runner: 208 tests passed, demo-lifecycle printed the expected JSON, and the smoke step logged "artifact allowlist approved 1 file".
+- No test or runtime code changes; `build/` stays ignored, so the CI steps write no tracked files.

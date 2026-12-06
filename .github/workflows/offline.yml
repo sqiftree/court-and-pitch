@@ -14,3 +14,13 @@ jobs:
           python-version: '3.11'
       - run: python -m unittest discover -s tests -v
       - run: python run_baseline.py
+      - name: Slip lifecycle end to end
+        run: python run_slip.py demo-lifecycle --db build/slips.sqlite --output-dir build/synthetic-parlay-slip --json
+      - name: Slip report artifact smoke
+        run: python tools/smoke_preview.py --builder build_slip_demo.py --dry-run
+      - name: M5 job pipeline offline smoke
+        run: |
+          job_tmp="$(mktemp -d)"
+          trap 'rm -rf "$job_tmp"' EXIT
+          python run_job.py demo --db "$job_tmp/jobs.sqlite" --output-dir "$job_tmp/site" --json
+          test -f "$job_tmp/site/index.html"

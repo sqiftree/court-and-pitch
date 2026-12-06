@@ -73,7 +73,7 @@ python3 run_slip.py demo-lifecycle --db build/slips.sqlite --output-dir build/sy
 
 The demo prints the slip ID (`800553ab...` in the bundled scenario), the frozen cutoff `2025-09-01T05:00:00+00:00`, the original combined quote `3.00`, and the revision history: pending, won at `2.00`, then lost. Open `build/synthetic-parlay-slip/index.html` and the page shows the same numbers, with each result revision linked to the one it supersedes.
 
-Frozen rows never change. Corrections append a new revision instead of editing history, a postponed match is voided rather than counted as a loss, and the page refuses to multiply marginal probabilities into a joint win probability: without a dependence model it only shows the possible range. The [slip lifecycle guide](docs/SLIP_LIFECYCLE.md) covers freeze, drift acknowledgement, settlement and replay.
+Frozen rows never change. Corrections append a new revision instead of editing history, a voided match is settled at factor 1.00 rather than counted as a loss, and the page refuses to multiply marginal probabilities into a joint win probability: without a dependence model it only shows the possible range. The [slip lifecycle guide](docs/SLIP_LIFECYCLE.md) covers freeze, drift acknowledgement, settlement and replay.
 
 ![Desktop slip report](docs/screenshots/slip-report-desktop.png)
 

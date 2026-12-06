@@ -6,7 +6,7 @@
 
 Court and Pitch is an open-source lab for football analysts who want to know what a model could have predicted *before kickoff*. Estimate the probability of a home win, draw or away win, save the original forecast in SQLite, and compare it with the result later. The offline demo runs on the Python standard library.
 
-[Try the demo](#run-your-first-backtest) · [Freeze a forecast](docs/FORECAST.md) · [Reproduce the EPL experiment](docs/EPL_EXPERIMENT.md) · [Preview deployment](docs/DEPLOY.md)
+[Try the demo](#run-your-first-backtest) · [Freeze a forecast](docs/FORECAST.md) · [Follow a parlay slip](docs/SLIP_LIFECYCLE.md) · [Reproduce the EPL experiment](docs/EPL_EXPERIMENT.md) · [Preview deployment](docs/DEPLOY.md)
 
 ## What four seasons of Premier League data bought us
 
@@ -62,6 +62,22 @@ Because the snapshot is frozen after kickoff, the page labels the run as a synth
 ![Desktop match report](docs/screenshots/match-report-desktop.png)
 
 ![Phone match report](docs/screenshots/match-report-mobile.png)
+
+## Follow a parlay slip from freeze to settlement
+
+A parlay needs the same audit trail as a single forecast: what was frozen, when, at which quote, and what happened after results were corrected. The slip lifecycle demo freezes a synthetic two-leg slip in SQLite, voids one leg on an abandoned match, settles the remaining leg as won, then applies a corrected official result that turns the slip into a loss. It renders the whole history as one read-only page:
+
+```sh
+python3 run_slip.py demo-lifecycle --db build/slips.sqlite --output-dir build/synthetic-parlay-slip --json
+```
+
+The demo prints the slip ID (`800553ab...` in the bundled scenario), the frozen cutoff `2025-09-01T05:00:00+00:00`, the original combined quote `3.00`, and the revision history: pending, won at `2.00`, then lost. Open `build/synthetic-parlay-slip/index.html` and the page shows the same numbers, with each result revision linked to the one it supersedes.
+
+Frozen rows never change. Corrections append a new revision instead of editing history, a postponed match is voided rather than counted as a loss, and the page refuses to multiply marginal probabilities into a joint win probability: without a dependence model it only shows the possible range. The [slip lifecycle guide](docs/SLIP_LIFECYCLE.md) covers freeze, drift acknowledgement, settlement and replay.
+
+![Desktop slip report](docs/screenshots/slip-report-desktop.png)
+
+![Phone slip report](docs/screenshots/slip-report-mobile.png)
 
 ## The next experiment
 

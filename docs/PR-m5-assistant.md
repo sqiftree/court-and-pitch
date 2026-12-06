@@ -30,8 +30,8 @@ python3 build_demo.py --output-dir build/demo --fixture SYN-UP-U1
 
 ## Test results
 
-- `python3 -m unittest discover -s tests` — **220 tests, all passed, no skips** (Node is present on this host, so the four previously skipped parity tests now run).
-- `build_demo.py --output-dir build/demo --fixture SYN-UP-U1` — wrote one file, snapshot `0b91a65db898`, prediction `c3a02b974b4a`, status `synthetic-replay`.
+- `python3 -m unittest discover -s tests`: **220 tests, all passed, no skips** (Node is present on this host, so the four previously skipped parity tests now run).
+- `build_demo.py --output-dir build/demo --fixture SYN-UP-U1`: wrote one file, snapshot `0b91a65db898`, prediction `c3a02b974b4a`, status `synthetic-replay`.
 - Headless browser on the built page: the four chips answered with the expected percentages, `who will win the world cup in 2030?` returned the abstain text with an empty citation line, and the page made no external request.
 - Layout checked at 765px width: input, button and chips wrap without overflow inside the card. A page-level horizontal scrollbar of 8px exists and predates this change.
 

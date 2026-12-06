@@ -94,6 +94,21 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - The banner timestamp is now labeled as the forecast run recording time, and the provenance row reads "Run recorded at (UTC)". The slip section keeps its own scenario "Frozen at (UTC)". On a slip replay the banner also names the slip's simulated freeze time, so the two clocks no longer look like contradictory values for the same event. The same wording change is in `build_demo.py`.
 - Verification: `python3 -m unittest discover -s tests` passed all 208 tests with no skips, `python3 run_baseline.py` passed, `python3 tools/smoke_preview.py --builder build_slip_demo.py --dry-run` passed, and `git diff --check` was clean. Rebuilt page checks found 2 "Synthetic replay" labels, 1 "rebuilt after kickoff" note and 0 "Pre-kickoff synthetic freeze".
 
+## M4: README section and real screenshots for the slip lifecycle
+
+- The merged slip lifecycle (`run_slip.py demo-lifecycle`, replay report, `docs/SLIP_LIFECYCLE.md`) had no README entry: the front page still ended at the match report, so the M4 feature was invisible to a first-time reader.
+- Added a "Follow a parlay slip from freeze to settlement" section to `README.md` with the `demo-lifecycle` command, the verified scenario numbers (slip `800553ab...`, cutoff `2025-09-01T05:00:00+00:00`, original quote `3.00`, revisions pending / won at `2.00` / lost), the void-leg-then-correction story, and the no-joint-probability honesty note. The top nav now links the slip lifecycle guide.
+- Captured real screenshots of the built `demo-lifecycle` page served over loopback HTTP (Chrome, 1440x1000 desktop and 390x844 phone, DPR 2) into `docs/screenshots/slip-report-desktop.png` and `docs/screenshots/slip-report-mobile.png`, and embedded both in the new README section. Interactive checks before capture: revision switching (rev 2 shows settled `2.00` with exclusive `aria-pressed`), pick Alpha then pick Delta yields combined quote `3.00` with `slip-count` 2, duplicate pick is rejected ("no duplicate added"), and no horizontal overflow at 390px (`scrollWidth` 390).
+- The README command was executed exactly as written (`--db build/slips.sqlite --output-dir build/synthetic-parlay-slip`) in a clean checkout and reproduced the documented JSON: original quote `3.00`, rev 1 `pending`, rev 2 `won` `2.00`, rev 3 `lost`.
+- Verification: `python3 -m unittest discover -s tests` ran 208 tests, all passed. Docs-only change, no runtime code touched.
+
+## CI: end-to-end slip coverage in the offline workflow
+
+- The offline workflow only ran the unittest suite and `run_baseline.py`, so the M4 slip lifecycle CLI and the slip report builder had no end-to-end coverage in CI: regressions in `run_slip.py` or the static report build would only surface in manual checks.
+- Added two steps to `.github/workflows/offline.yml`: `run_slip.py demo-lifecycle` (fresh SQLite ledger at `build/slips.sqlite`, report at `build/synthetic-parlay-slip`) and `tools/smoke_preview.py --builder build_slip_demo.py --dry-run` (artifact allowlist plus loopback HTTP check for the slip page).
+- Both commands were verified locally against clean output paths (slip `800553ab...`, original quote `3.00`; smoke reported "built 1 file; artifact allowlist and loopback smoke passed"), and the PR run executed the new steps on GitHub's runner: 208 tests passed, demo-lifecycle printed the expected JSON, and the smoke step logged "artifact allowlist approved 1 file".
+- No test or runtime code changes; `build/` stays ignored, so the CI steps write no tracked files.
+
 ## M5: read-only report assistant
 
 - Added `courtpitch/assistant.py`, a deterministic question layer over the frozen report payload. It answers from stored fields only and abstains when the report holds no evidence: form, injuries, lineups and "who will win" for a team outside the fixture all return the abstention text with no citations.

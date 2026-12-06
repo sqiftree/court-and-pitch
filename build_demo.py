@@ -388,6 +388,24 @@ def _stamp(value: Optional[str]) -> str:
     return html.escape((value or "unknown").replace("T", " ", 1))
 
 
+def _assistant_chips() -> str:
+    """Prompt chips for the read-only assistant, drawn from the Python module."""
+
+    from courtpitch.assistant import suggested_questions
+
+    return "\n        ".join(
+        f'<button type="button" class="chip">{html.escape(question)}</button>'
+        for question in suggested_questions()
+    )
+
+
+def _assistant_script() -> str:
+    """Inline the page-side assistant so the artifact stays offline-only."""
+
+    js_path = Path(__file__).with_name("courtpitch") / "assistant_page.js"
+    return js_path.read_text(encoding="utf-8").replace("</", "<\\/")
+
+
 def _outcome_rows(probs: Mapping[str, float], home: str, away: str) -> str:
     names = {"H": f"{home} win", "D": "Draw", "A": f"{away} win"}
     rows = []
@@ -695,6 +713,44 @@ def render_page(data: Mapping[str, Any]) -> str:
   }}
   .muted {{ color: var(--muted); }}
   footer {{ margin-top: 1.4rem; color: var(--muted); font-size: 0.8rem; }}
+  .visually-hidden {{
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }}
+  .assistant-intro {{ font-size: 0.85rem; margin: 0 0 0.8rem; }}
+  .ask-form {{ display: flex; gap: 0.5rem; align-items: stretch; }}
+  .ask-form input {{
+    flex: 1 1 auto; min-width: 0; border: 1px solid var(--line);
+    border-radius: 10px; padding: 0.55rem 0.7rem; font: inherit; font-size: 0.95rem;
+    background: var(--paper); color: var(--ink);
+  }}
+  .ask-form input:focus-visible {{ outline: 3px solid #2f8f61; outline-offset: 1px; }}
+  .ask-form button {{
+    border: 0; border-radius: 10px; padding: 0 1rem; font: inherit; font-weight: 600;
+    background: var(--pitch); color: #fff; cursor: pointer;
+  }}
+  .ask-form button:focus-visible {{ outline: 3px solid #2f8f61; outline-offset: 2px; }}
+  .chips {{ display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.7rem 0 0; }}
+  .chip {{
+    font-size: 0.78rem; border: 1px solid var(--line); background: var(--pitch-soft);
+    color: var(--pitch); border-radius: 999px; padding: 0.28rem 0.7rem; cursor: pointer;
+  }}
+  .chip:hover {{ border-color: #9ec4ad; }}
+  .answer {{
+    margin-top: 0.8rem; border: 1px solid var(--line); border-radius: 12px;
+    background: #fbfdfb; padding: 0.75rem 0.85rem;
+  }}
+  .answer.abstain {{ background: var(--warn-bg); border-color: var(--warn-line); border-left: 5px solid var(--warn-line); }}
+  .answer-text {{ margin: 0; font-size: 0.92rem; }}
+  .answer-cites {{ margin: 0.45rem 0 0; font-size: 0.74rem; color: var(--muted); }}
+  .answer-cites code {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    background: var(--pitch-soft); color: var(--pitch); border-radius: 4px; padding: 0 0.25rem;
+  }}
+  @media (max-width: 720px) {{
+    .ask-form {{ flex-direction: column; }}
+    .ask-form button {{ width: 100%; padding: 0.55rem; }}
+  }}
   a {{ color: var(--pitch); }}
   :focus-visible {{ outline: 3px solid #2f8f61; outline-offset: 2px; }}
   @media (max-width: 720px) {{
@@ -823,6 +879,23 @@ def render_page(data: Mapping[str, Any]) -> str:
       {excluded_block}
     </section>
 
+    <section class="card assistant" style="margin-top:1rem;" aria-labelledby="ask-heading">
+      <h2 id="ask-heading">Ask this report <span class="tag">read-only</span></h2>
+      <p class="muted assistant-intro">Answers come only from the fields frozen above. If the report holds no evidence, the assistant abstains instead of guessing.</p>
+      <form class="ask-form" id="ask-form" autocomplete="off">
+        <label class="visually-hidden" for="ask-input">Your question about this report</label>
+        <input id="ask-input" name="question" type="text" placeholder="e.g. what are the frozen probabilities?" maxlength="200">
+        <button type="submit">Ask</button>
+      </form>
+      <div class="chips" id="ask-chips">
+        {_assistant_chips()}
+      </div>
+      <div class="answer" id="ask-answer" role="status" aria-live="polite" hidden>
+        <p class="answer-text" id="ask-text"></p>
+        <p class="answer-cites" id="ask-cites"></p>
+      </div>
+    </section>
+
     <section class="card" style="margin-top:1rem;" aria-labelledby="trace-heading">
       <h2 id="trace-heading">Reproduce and verify</h2>
       <dl class="meta">
@@ -848,6 +921,44 @@ def render_page(data: Mapping[str, Any]) -> str:
 </div>
 <script type="application/json" id="report-data">
 {data_json}
+</script>
+<script>
+{_assistant_script()}
+(function () {{
+  "use strict";
+  var data = JSON.parse(document.getElementById("report-data").textContent);
+  var form = document.getElementById("ask-form");
+  var input = document.getElementById("ask-input");
+  var box = document.getElementById("ask-answer");
+  var text = document.getElementById("ask-text");
+  var cites = document.getElementById("ask-cites");
+
+  function show(question) {{
+    var res = window.CourtPitchAssistant.answer(question, data);
+    box.hidden = false;
+    box.classList.toggle("abstain", res.abstain);
+    text.textContent = res.answer;
+    cites.textContent = "";
+    res.citations.forEach(function (field) {{
+      if (cites.childNodes.length) cites.appendChild(document.createTextNode(" "));
+      var code = document.createElement("code");
+      code.textContent = field;
+      cites.appendChild(code);
+    }});
+  }}
+
+  form.addEventListener("submit", function (event) {{
+    event.preventDefault();
+    show(input.value);
+  }});
+
+  document.getElementById("ask-chips").addEventListener("click", function (event) {{
+    var chip = event.target.closest(".chip");
+    if (!chip) return;
+    input.value = chip.textContent;
+    show(chip.textContent);
+  }});
+}})();
 </script>
 </body>
 </html>

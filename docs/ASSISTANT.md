@@ -1,12 +1,12 @@
 # Read-only report assistant
 
-The match report carries a small question box. It answers from the frozen payload the page was built from — the probabilities, the fixture, the cutoff, the snapshot hash and the history size. It never calls a model, never reads the network and never invents a number: if the payload holds no evidence for the question, it abstains and says so.
+The match report carries a small question box. It answers from the frozen payload the page was built from: the probabilities, the fixture, the cutoff, the snapshot hash and the history size. It never calls a model, never reads the network and never invents a number: if the payload holds no evidence for the question, it abstains and says so.
 
-This is the M5 "read-only assistant" gate from the [PRD](PRD.md): *sources are clickable; no evidence means abstain*. It sits behind the ledger, not in front of it — the page still shows the same frozen fields and the same provenance table with or without the assistant.
+This is the M5 "read-only assistant" gate from the [PRD](PRD.md): *sources are clickable; no evidence means abstain*. It sits behind the ledger, not in front of it; the page still shows the same frozen fields and the same provenance table with or without the assistant.
 
 ## Where it lives
 
-- `courtpitch/assistant.py` — the reference implementation. Pure functions over a report payload:
+- `courtpitch/assistant.py`: the reference implementation. Pure functions over a report payload:
 
   ```python
   from courtpitch.assistant import answer_question
@@ -16,9 +16,9 @@ This is the M5 "read-only assistant" gate from the [PRD](PRD.md): *sources are c
   #  'abstain': False}
   ```
 
-- `courtpitch/assistant_page.js` — the same logic, inlined into `build/demo/index.html` so the artifact stays offline and asset-free.
-- `tests/test_assistant.py` — intent, grounding and abstention tests.
-- `tests/test_assistant_parity.py` — runs the JS under `node` and asserts it returns byte-identical answers and citations to the Python module. Skipped when `node` is absent; CI runs it.
+- `courtpitch/assistant_page.js`: the same logic, inlined into `build/demo/index.html` so the artifact stays offline and asset-free.
+- `tests/test_assistant.py`: intent, grounding and abstention tests.
+- `tests/test_assistant_parity.py`: runs the JS under `node` and asserts it returns byte-identical answers and citations to the Python module. Skipped when `node` is absent; CI runs it.
 
 ## Intents it handles
 
@@ -31,7 +31,7 @@ This is the M5 "read-only assistant" gate from the [PRD](PRD.md): *sources are c
 |history size|`prediction.history_size`, `prediction.prediction_id`|
 |mode / replay|`run.mode`, `run.replay`|
 
-Everything else — form, injuries, lineups, "who will win" for a team not in the fixture — abstains. That is deliberate: the baseline is an outcome-frequency model, and the report does not carry those inputs.
+Everything else (form, injuries, lineups, "who will win" for a team not in the fixture) abstains. That is deliberate: the baseline is an outcome-frequency model, and the report does not carry those inputs.
 
 ## Adding an intent
 

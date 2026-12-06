@@ -109,6 +109,14 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - Both commands were verified locally against clean output paths (slip `800553ab...`, original quote `3.00`; smoke reported "built 1 file; artifact allowlist and loopback smoke passed"), and the PR run executed the new steps on GitHub's runner: 208 tests passed, demo-lifecycle printed the expected JSON, and the smoke step logged "artifact allowlist approved 1 file".
 - No test or runtime code changes; `build/` stays ignored, so the CI steps write no tracked files.
 
+## M5: deterministic job pipeline
+
+- Added `courtpitch/jobs.py` and `run_job.py`: a registry of jobs with the states `enabled`, `muted` and `disabled`, five fixed stages (ingest, snapshot, predict, settle, report), bounded exponential backoff with an injected clock and sleeper, and a SQLite ledger for state events, source attempts, snapshots and settlement history.
+- A disabled job raises `JobDisabledError` before any source is loaded and before any output directory exists. A muted job runs all ledger stages and freezes a complete snapshot, but the report stage is recorded as `suppressed` and nothing is written. A required source that still fails after its retries quarantines the run: no report, no output directory, and `forecast_runs`, `predictions` and `frozen_slips` stay empty because the freeze runs only after every required source has loaded. Triggers reject promoting a quarantined snapshot and reject DELETE on snapshots and settlement rows.
+- Settlement applies only revisions observed at or before the evaluation instant, and corrections append new settlement versions that name the version they supersede. Report runs call the existing builders, so both match and slip output stay a single `index.html` under `courtpitch.deploy.collect`.
+- Added an end-to-end `run_job.py demo` smoke step against a temporary directory in `.github/workflows/offline.yml` after merging `origin/main` (`e309397`).
+- Verification: `python3 -m unittest tests.test_jobs -v` passed all 10 tests; `python3 -m unittest discover -s tests -v` passed all 218 tests; `tools/smoke_preview.py --dry-run` passed for both `build_demo.py` and `build_slip_demo.py`; `run_job.py demo` end-to-end smoke passed; `git diff --check` was clean.
+- Documentation lives in `docs/JOBS.md`: registry states, stage contract, retry policy with a worked example, the quarantine guarantee, and CLI usage.
 ## M5: read-only report assistant
 
 - Added `courtpitch/assistant.py`, a deterministic question layer over the frozen report payload. It answers from stored fields only and abstains when the report holds no evidence: form, injuries, lineups and "who will win" for a team outside the fixture all return the abstention text with no citations.

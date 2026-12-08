@@ -1,5 +1,9 @@
 # Worklog
 
+## 2026-12-08: baseline smoothing validation
+
+- Mes reproduced NaN and positive infinity slipping through the smoothing prior check. The baseline now rejects both before calculating probabilities. Regression test: `python3 -m unittest tests.test_baseline_prior`.
+
 - Mes created the private repository and documented a proposed experiment on player information. No data had been imported and no backtest had been run.
 - The project opened to the community with an MIT license, contribution guidelines and requirements for implementation and evaluation.
 - Mes catalogued GitHub and Kaggle sources and tested an outcome-frequency baseline on the 2023/24 EPL season without uploading raw data.

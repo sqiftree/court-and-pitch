@@ -1,5 +1,10 @@
 # Worklog
 
+## 2026-12-09: paired evaluation example
+
+- Mes added a synthetic M2 example to `docs/PRD.md` separating coverage across eligible fixtures from the Brier comparison on shared predictions. The example defines what to report when there are no pairs. It does not change the model or report measured performance.
+- Verification: all 231 offline tests passed, and both static report builders passed their loopback smoke checks.
+
 ## 2026-12-08: baseline smoothing validation
 
 - Mes reproduced NaN and positive infinity slipping through the smoothing prior check. The baseline now rejects both before calculating probabilities. Regression test: `python3 -m unittest tests.test_baseline_prior`.

@@ -1,5 +1,9 @@
 # Worklog
 
+## 2026-12-11: sync docs branch and open PR
+
+- Mes synced `docs/m2-paired-evaluation` with `origin/main` after the M2 feature was merged via PR #18, re-ran the full suite (OK) and opened a PR for this branch so Yashif can review the paired evaluation note.
+
 ## 2026-12-09: paired evaluation example
 
 - Mes added a synthetic M2 example to `docs/PRD.md` separating coverage across eligible fixtures from the Brier comparison on shared predictions. The example defines what to report when there are no pairs. It does not change the model or report measured performance.

@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-12: ranked probability score and reliability table
+
+- Mes added an ordered Ranked Probability Score (`rps`) over H/D/A to `courtpitch/evaluate.py`, alongside the existing log loss, Brier and accuracy. `Evaluation` now carries `rps`, and `run_baseline.py` prints it and includes it in the JSON output (22.56% on the synthetic demo, below the 33.33% uniform baseline).
+- Mes added `reliability_table`, which bins each outcome's forecast probability into ten bins and reports mean probability, empirical rate and calibration gap per bin. Empty bins report `None` rather than 0, so an unpopulated bin cannot be mistaken for a calibrated one.
+- This closes the `courtpitch/evaluate.py` row in the [build and test map](docs/RESEARCH.md) that reserved `rps` and `reliability_table`.
+- Verification: full offline suite green (258 tests), including `test_rps_matches_hand_computed` and `test_reliability_bins_report_counts`. README sample JSON refreshed with the real `rps` value.
+
 ## 2026-12-11: sync docs branch and open PR
 
 - Mes synced `docs/m2-paired-evaluation` with `origin/main` after the M2 feature was merged via PR #18, re-ran the full suite (OK) and opened a PR for this branch so Yashif can review the paired evaluation note.

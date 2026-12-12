@@ -47,10 +47,94 @@ def brier(probs: Mapping[str, float], outcome: str) -> float:
     return sum((clean[o] - (1.0 if o == outcome else 0.0)) ** 2 for o in OUTCOMES)
 
 
+def rps(probs: Mapping[str, float], outcome: str) -> float:
+    """Ordered ranked probability score over H/D/A for three categories.
+
+    Treats home win, then draw, then away win as an ordered scale, the
+    convention used for football outcomes. A uniform forecast scores
+    0.3333 and a perfect forecast scores 0.0.
+    """
+    clean = _checked(probs, outcome)
+    cumulative = 0.0
+    error = 0.0
+    for o in OUTCOMES:
+        cumulative += clean[o] - (1.0 if o == outcome else 0.0)
+        if o != OUTCOMES[-1]:
+            error += cumulative * cumulative
+    return error / (len(OUTCOMES) - 1)
+
+
 def predicted_outcome(probs: Mapping[str, float]) -> str:
     """Most likely outcome; exact ties fall back to H, then D, then A."""
     clean = _checked(probs, OUTCOMES[0])
     return max(OUTCOMES, key=lambda outcome: (clean[outcome], -OUTCOMES.index(outcome)))
+
+
+@dataclass(frozen=True)
+class ReliabilityBin:
+    """One calibration bin: mean forecast probability vs empirical rate."""
+
+    outcome: str
+    low: float
+    high: float
+    count: int
+    mean_prob: Optional[float]
+    empirical_rate: Optional[float]
+
+    @property
+    def calibration_gap(self) -> Optional[float]:
+        """empirical rate minus mean probability; None for an empty bin."""
+        if self.mean_prob is None or self.empirical_rate is None:
+            return None
+        return self.empirical_rate - self.mean_prob
+
+
+N_RELIABILITY_BINS = 10
+
+
+def _bin_index(probability: float) -> int:
+    return min(int(probability * N_RELIABILITY_BINS), N_RELIABILITY_BINS - 1)
+
+
+def reliability_table(
+    predictions: Iterable[Prediction],
+) -> Dict[str, List[ReliabilityBin]]:
+    """Calibration bins per outcome across walk-forward predictions.
+
+    Each fixture contributes its probability once per outcome; a bin of
+    ten fixtures in (0.3, 0.4] reports the mean of those probabilities
+    and the fraction of fixtures whose actual outcome landed in the
+    matching outcome. Empty bins report None so callers cannot mistake
+    an empty bin for a calibrated one.
+    """
+    cells: Dict[str, List[List[Tuple[float, float]]]] = {
+        outcome: [[] for _ in range(N_RELIABILITY_BINS)] for outcome in OUTCOMES
+    }
+    for prediction in predictions:
+        outcome = prediction.fixture.result
+        probs = prediction.probs
+        for outcome_name in OUTCOMES:
+            probability = probs[outcome_name]
+            cells[outcome_name][_bin_index(probability)].append(
+                (probability, 1.0 if outcome == outcome_name else 0.0)
+            )
+    table: Dict[str, List[ReliabilityBin]] = {}
+    for outcome_name in OUTCOMES:
+        bins = []
+        for index, cell in enumerate(cells[outcome_name]):
+            count = len(cell)
+            bins.append(
+                ReliabilityBin(
+                    outcome=outcome_name,
+                    low=index / N_RELIABILITY_BINS,
+                    high=(index + 1) / N_RELIABILITY_BINS,
+                    count=count,
+                    mean_prob=(sum(p for p, _ in cell) / count) if count else None,
+                    empirical_rate=(sum(hit for _, hit in cell) / count) if count else None,
+                )
+            )
+        table[outcome_name] = bins
+    return table
 
 
 @dataclass(frozen=True)
@@ -60,6 +144,7 @@ class Evaluation:
     predictions: List[Prediction]
     log_loss: float
     brier: float
+    rps: float
     accuracy: float
 
     @property
@@ -77,7 +162,7 @@ def evaluate(
         raise ValueError("evaluation needs at least one fixture")
 
     predictions = walk_forward(fixture_list, alpha=alpha, window=window)
-    losses: List[Tuple[float, float, float]] = []
+    losses: List[Tuple[float, float, float, float]] = []
     for prediction in predictions:
         outcome = prediction.fixture.result
         probs = prediction.probs
@@ -85,6 +170,7 @@ def evaluate(
             (
                 log_loss(probs, outcome),
                 brier(probs, outcome),
+                rps(probs, outcome),
                 1.0 if predicted_outcome(probs) == outcome else 0.0,
             )
         )
@@ -96,5 +182,6 @@ def evaluate(
         predictions=predictions,
         log_loss=sum(row[0] for row in losses) / n,
         brier=sum(row[1] for row in losses) / n,
-        accuracy=sum(row[2] for row in losses) / n,
+        rps=sum(row[2] for row in losses) / n,
+        accuracy=sum(row[3] for row in losses) / n,
     )

@@ -2,8 +2,19 @@ import math
 import unittest
 from datetime import datetime, timedelta, timezone
 
+from courtpitch.baseline import Prediction, walk_forward
 from courtpitch.data import Fixture
-from courtpitch.evaluate import Evaluation, brier, evaluate, log_loss, predicted_outcome
+from courtpitch.evaluate import (
+    Evaluation,
+    N_RELIABILITY_BINS,
+    ReliabilityBin,
+    brier,
+    evaluate,
+    log_loss,
+    predicted_outcome,
+    reliability_table,
+    rps,
+)
 
 TZ = timezone(timedelta(hours=7))
 
@@ -73,6 +84,69 @@ class AccuracyTest(unittest.TestCase):
 
     def test_uniform_tie_falls_back_to_home_first(self):
         self.assertEqual(predicted_outcome({"H": 1 / 3, "D": 1 / 3, "A": 1 / 3}), "H")
+
+
+class RPSTest(unittest.TestCase):
+    def test_perfect_prediction_scores_zero(self):
+        self.assertAlmostEqual(rps({"H": 1.0, "D": 0.0, "A": 0.0}, "H"), 0.0, places=12)
+
+    def test_rps_matches_hand_computed(self):
+        # p = (1/3, 1/3, 1/3), outcome H: cumulative residuals are
+        # (-2/3) then (-1/3), so ((4/9) + (1/9)) / 2 = 5/18.
+        self.assertAlmostEqual(
+            rps({"H": 1 / 3, "D": 1 / 3, "A": 1 / 3}, "H"),
+            5 / 18,
+            places=12,
+        )
+
+    def test_ordered_scale_penalize_misdirected_probability(self):
+        # Outcome is A (away win); a misplaced 0.6 probability on H costs
+        # more than one on the more adjacent draw band.
+        away = rps({"H": 0.6, "D": 0.2, "A": 0.2}, "A")
+        draw = rps({"H": 0.2, "D": 0.6, "A": 0.2}, "A")
+        self.assertGreater(away, draw)
+
+    def test_validates_probabilities(self):
+        with self.assertRaises(ValueError):
+            rps({"H": 0.5, "D": 0.5, "A": 0.0}, "draw")
+
+
+class ReliabilityTableTest(unittest.TestCase):
+    def test_reliability_bins_report_counts(self):
+        prediction = walk_forward([make("m1", 1, 1, 0), make("m2", 2, 0, 0)])
+        table = reliability_table(prediction)
+
+        self.assertEqual(sorted(table.keys()), ["A", "D", "H"])
+        self.assertEqual(len(table["H"]), N_RELIABILITY_BINS)
+        # Each prediction lands exactly once per outcome column.
+        for outcome_name in "HDA":
+            self.assertEqual(sum(b.count for b in table[outcome_name]), len(prediction))
+
+    def test_gap_is_positive_when_rates_exceed_probabilities(self):
+        cells = [
+            Prediction(
+                fixture=make("m1", 1, 1, 0),
+                probs={"H": 0.5, "D": 0.3, "A": 0.2},
+                history_size=0,
+            ),
+            Prediction(
+                fixture=make("m2", 2, 1, 0),
+                probs={"H": 0.5, "D": 0.3, "A": 0.2},
+                history_size=0,
+            ),
+        ]
+        gap = reliability_table(cells)["H"][5].calibration_gap
+        self.assertIsNotNone(gap)
+        self.assertGreater(gap, 0)
+
+    def test_empty_bins_report_none(self):
+        # A single uniform prediction lands every outcome probability in or
+        # around bin 3, leaving most bins empty with None rates.
+        table = reliability_table([Prediction(fixture=make("m1", 1, 1, 0),
+                                              probs={"H": 0.2, "D": 0.5, "A": 0.3},
+                                              history_size=0)])
+        self.assertIsNone(table["A"][0].empirical_rate)
+        self.assertIsNone(table["A"][0].calibration_gap)
 
 
 class EvaluateTest(unittest.TestCase):

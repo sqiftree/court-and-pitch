@@ -125,7 +125,7 @@ This table connects literature claims to components that already exist (`courtpi
 
 | Component | Claim tested | Implementation | Tests | Pass criteria |
 |---|---|---|---|---|
-| `courtpitch/evaluate.py` | Log loss is strictly proper; Brier = sum of multiclass squares[25][22] | `log_loss`, `brier` already exist; add `rps` and `reliability_table` | `tests/test_evaluate.py` (existing) + `test_rps_matches_hand_computed`, `test_reliability_bins_report_counts` | Values match hand calculation; empty bins are not reported as 0 |
+| `courtpitch/evaluate.py` | Log loss is strictly proper; Brier = sum of multiclass squares[25][22] | `log_loss`, `brier`, `rps` and `reliability_table` exist | `tests/test_evaluate.py` (`test_rps_matches_hand_computed`, `test_reliability_bins_report_counts`) | Values match hand calculation; empty bins are not reported as 0 |
 | `courtpitch/baseline.py` | Smoothed frequency baseline with prior; simultaneous matches do not see each other | Existing, walk-forward per kickoff | `tests/test_baseline.py` (existing) | Changing future results does not change old distributions |
 | Goals model + 1X2 | Poisson with attack/defence + home; score dependence[1][2][5] | `courtpitch/models/poisson.py` (new): team parameters, low-score correction, score grid with tail limit | `test_grid_mass_within_tolerance`, `test_low_score_correction_changes_only_low_scores` | Grid mass ≥ 1−ε; 1X2 = sum of cells; no mass silently discarded |
 | Player ablation | Team vs player vs combined[12] | Three PRD stages (team → +availability → +role) plus a "player only" arm; identical cohort/horizon | `test_ablation_uses_identical_fixtures`, `test_player_features_respect_cutoff` | Differences reported with bootstrap CI per week block; post-match features rejected |

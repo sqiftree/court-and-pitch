@@ -72,6 +72,7 @@ def format_text(data_path: Path, fixtures, result) -> str:
         f"  fixtures   {result.n}",
         f"  log loss   {result.log_loss:.4f}",
         f"  brier      {result.brier:.4f}",
+        f"  rps        {result.rps:.4f}",
         f"  accuracy   {result.accuracy:.4f}",
     ]
     return "\n".join(lines)
@@ -87,6 +88,7 @@ def to_json(data_path: Path, fixtures, result) -> str:
         "kickoff_groups": len({fixture.kickoff for fixture in fixtures}),
         "log_loss": result.log_loss,
         "brier": result.brier,
+        "rps": result.rps,
         "accuracy": result.accuracy,
         "fixtures": [
             {

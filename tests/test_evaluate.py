@@ -139,6 +139,30 @@ class ReliabilityTableTest(unittest.TestCase):
         self.assertIsNotNone(gap)
         self.assertGreater(gap, 0)
 
+    def test_bins_include_lower_edge_and_final_upper_edge(self):
+        predictions = [
+            Prediction(make("m1", 1, 1, 0), {"H": 0.3, "D": 0.7, "A": 0.0}, 0),
+            Prediction(make("m2", 2, 1, 0), {"H": 1.0, "D": 0.0, "A": 0.0}, 0),
+        ]
+        table = reliability_table(predictions)
+        self.assertEqual(table["H"][2].count, 0)
+        self.assertEqual(table["H"][3].count, 1)
+        self.assertEqual(table["H"][9].mean_prob, 1.0)
+        self.assertEqual(table["A"][0].count, 2)
+
+    def test_rejects_invalid_probabilities(self):
+        invalid = [
+            ({"H": -0.1, "D": 0.5, "A": 0.6}, ">= 0"),
+            ({"H": float("nan"), "D": 0.5, "A": 0.5}, "finite"),
+            ({"H": 0.3, "D": 0.3, "A": 0.3}, "sum to 1"),
+            ({"H": 0.5, "D": 0.5}, "missing outcome"),
+        ]
+        for probs, message in invalid:
+            with self.subTest(message=message):
+                prediction = Prediction(make("m1", 1, 1, 0), probs, 0)
+                with self.assertRaisesRegex(ValueError, message):
+                    reliability_table([prediction])
+
     def test_empty_bins_report_none(self):
         # A single uniform prediction lands every outcome probability in or
         # around bin 3, leaving most bins empty with None rates.

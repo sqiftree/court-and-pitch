@@ -1,5 +1,10 @@
 # Worklog
 
+## 2026-12-13: validate reliability inputs
+
+- Mes reused the scoring metrics' probability validation in `reliability_table` so malformed forecasts are rejected before binning. The docstring now matches the bin edges, including 1.0 in the final bin.
+- Regression tests reproduced invalid inputs slipping through or raising the wrong error. After the fix, the Docker Compose suite reported 260 tests, 6 skipped, and no failures.
+
 ## 2026-12-12: ranked probability score and reliability table
 
 - Mes added an ordered Ranked Probability Score (`rps`) over H/D/A to `courtpitch/evaluate.py`, alongside the existing log loss, Brier and accuracy. `Evaluation` now carries `rps`, and `run_baseline.py` prints it and includes it in the JSON output (22.56% on the synthetic demo, below the 33.33% uniform baseline).

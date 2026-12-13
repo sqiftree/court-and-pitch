@@ -101,18 +101,18 @@ def reliability_table(
 ) -> Dict[str, List[ReliabilityBin]]:
     """Calibration bins per outcome across walk-forward predictions.
 
-    Each fixture contributes its probability once per outcome; a bin of
-    ten fixtures in (0.3, 0.4] reports the mean of those probabilities
-    and the fraction of fixtures whose actual outcome landed in the
-    matching outcome. Empty bins report None so callers cannot mistake
-    an empty bin for a calibrated one.
+    Each fixture contributes its probability once per outcome. Bins include
+    their lower edge and exclude their upper edge, except the last bin,
+    which includes 1.0. Each nonempty bin reports the mean forecast
+    probability and the fraction of fixtures with that outcome. Empty bins
+    report None. Invalid probability distributions raise ValueError.
     """
     cells: Dict[str, List[List[Tuple[float, float]]]] = {
         outcome: [[] for _ in range(N_RELIABILITY_BINS)] for outcome in OUTCOMES
     }
     for prediction in predictions:
         outcome = prediction.fixture.result
-        probs = prediction.probs
+        probs = _checked(prediction.probs, outcome)
         for outcome_name in OUTCOMES:
             probability = probs[outcome_name]
             cells[outcome_name][_bin_index(probability)].append(

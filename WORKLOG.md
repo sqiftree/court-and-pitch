@@ -1,5 +1,24 @@
 # Worklog
 
+## 2026-12-14: correct the uniform RPS baseline in code docs
+
+- `rps()` divided the squared cumulative errors by the two categories it compares, so a uniform forecast scores 5/18 = 0.2778, but the docstring and the 2026-12-12 entry here both claimed 0.3333. Ran the score on a uniform forecast to confirm 0.277778 for H and A and 0.111111 for D.
+- Corrected the `rps()` docstring to state 5/18 and the division, and fixed the 2026-12-12 entry's "33.33% uniform baseline" to 27.78%. The demo score of 22.56% is unchanged and still below the uniform baseline.
+- Also pushed the pending reliability validation commit into the `feat/metrics-rps-reliability` branch, so PR #20 carries the fix instead of leaving it on a side branch.
+- Verification: `python3 -m unittest tests.test_evaluate` passed 24 tests; the demo value in `README.md` (0.22558413468267968) is produced by real scoring, only the prose baseline was wrong.
+
+## 2026-12-13: validate reliability inputs
+
+- Mes reused the scoring metrics' probability validation in `reliability_table` so malformed forecasts are rejected before binning. The docstring now matches the bin edges, including 1.0 in the final bin.
+- Regression tests reproduced invalid inputs slipping through or raising the wrong error. After the fix, the Docker Compose suite reported 260 tests, 6 skipped, and no failures.
+
+## 2026-12-12: ranked probability score and reliability table
+
+- Mes added an ordered Ranked Probability Score (`rps`) over H/D/A to `courtpitch/evaluate.py`, alongside the existing log loss, Brier and accuracy. `Evaluation` now carries `rps`, and `run_baseline.py` prints it and includes it in the JSON output (22.56% on the synthetic demo, below the 27.78% uniform baseline).
+- Mes added `reliability_table`, which bins each outcome's forecast probability into ten bins and reports mean probability, empirical rate and calibration gap per bin. Empty bins report `None` rather than 0, so an unpopulated bin cannot be mistaken for a calibrated one.
+- This closes the `courtpitch/evaluate.py` row in the [build and test map](docs/RESEARCH.md) that reserved `rps` and `reliability_table`.
+- Verification: full offline suite green (258 tests), including `test_rps_matches_hand_computed` and `test_reliability_bins_report_counts`. README sample JSON refreshed with the real `rps` value.
+
 ## 2026-12-11: sync docs branch and open PR
 
 - Mes synced `docs/m2-paired-evaluation` with `origin/main` after the M2 feature was merged via PR #18, re-ran the full suite (OK) and opened a PR for this branch so Yashif can review the paired evaluation note.

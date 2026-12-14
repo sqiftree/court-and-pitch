@@ -51,8 +51,9 @@ def rps(probs: Mapping[str, float], outcome: str) -> float:
     """Ordered ranked probability score over H/D/A for three categories.
 
     Treats home win, then draw, then away win as an ordered scale, the
-    convention used for football outcomes. A uniform forecast scores
-    0.3333 and a perfect forecast scores 0.0.
+    convention used for football outcomes. The squared cumulative errors are
+    divided by two categories, so a uniform forecast scores 5/18 (0.2778)
+    and a perfect forecast scores 0.0.
     """
     clean = _checked(probs, outcome)
     cumulative = 0.0

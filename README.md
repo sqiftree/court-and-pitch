@@ -88,6 +88,8 @@ Frozen rows never change. Corrections append a new revision instead of editing h
 
 ![Phone slip report](docs/screenshots/slip-report-mobile.png)
 
+The public preview publishes both reports as one two-page site: [match report](https://sqiftree.github.io/court-and-pitch/) and [slip report](https://sqiftree.github.io/court-and-pitch/slip.html). Build it locally with `python3 tools/build_site.py --output-dir dist`; the script runs both builders and adds a navigation bar between the pages. See the [deployment guide](docs/DEPLOY.md).
+
 ## The next experiment
 
 Does knowing a starter is unavailable improve on team ratings alone? To test it, we need a public availability report timestamped before the forecast, an estimate of the player's minutes, and a plausible replacement. A lineup announced later cannot count as an input. The NBA research track asks a related question about rotations and possessions; it does not yet have a forecasting model.

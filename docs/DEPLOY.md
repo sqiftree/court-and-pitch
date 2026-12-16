@@ -43,14 +43,16 @@ whoever runs the publication.
 
 ## Before publishing
 
-The report builder must be present at the repository root as `build_demo.py`
-with the contract `python3 build_demo.py --output-dir PATH`, producing
-`index.html`. Until it lands on `main`, run these commands in a worktree that
-has it.
+The report builders must be present at the repository root as `build_demo.py`
+and `build_slip_demo.py`, each with the contract
+`python3 build_demo.py --output-dir PATH`, producing `index.html`. To publish
+both reports as one two-page site, use `tools/build_site.py`: it runs both
+builders, adds a navigation bar linking the pages and writes `index.html`
+(match report) and `slip.html` (slip report).
 
 ```sh
 python3 -m unittest discover -s tests
-python3 tools/smoke_preview.py --dry-run
+python3 tools/smoke_preview.py --builder tools/build_site.py --dry-run
 ```
 
 `smoke_preview.py` builds into a temporary directory, applies the artifact
@@ -118,8 +120,8 @@ Rebuild, smoke, publish again. Each publication chains onto the previous
 preview commit, so history stays readable and rollback has a target.
 
 ```sh
-python3 build_demo.py --output-dir dist
-python3 tools/smoke_preview.py --dry-run
+python3 tools/build_site.py --output-dir dist
+python3 tools/smoke_preview.py --builder tools/build_site.py --dry-run
 python3 tools/publish_preview.py --site dist --confirm
 ```
 
@@ -155,7 +157,8 @@ holds the report work.
 
 ## Limits and follow-ups
 
-- One page, no routing: any other path under the site returns 404.
+- Two pages, no routing: only `/` (match report) and `/slip.html` (slip
+  report) exist; any other path under the site returns 404.
 - The published branch is disposable. Do not merge it and do not build on it.
 - GitHub Pages serves the repository name in the path, so absolute links that
   assume `/` will break. The report must use relative URLs.

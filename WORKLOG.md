@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-16: refresh README screenshots, document the assistant and republish the preview
+
+- The preview site was offline: `origin/preview` no longer existed and GitHub Pages was disabled, so `https://sqiftree.github.io/court-and-pitch/` returned 404. Rebuilt the match report from `main` (`d0d2984`), pushed it to `origin/preview` with `tools/publish_preview.py`, and enabled Pages on that branch. The live page now matches the local build byte for byte and includes the assistant and citation markup.
+- README had no mention of the M5 read-only assistant and its screenshots predated the M5 slice. Added an "Ask the report a question" section linking `docs/ASSISTANT.md`, and retook all four report screenshots at the same sizes (1440x1000 desktop, 390x844 at 2x phone) plus a new `assistant-citations.png` showing an answered question with clickable sources.
+- Verification: `python3 -m unittest discover -s tests` passed 273 tests; `tools/smoke_preview.py --dry-run` passed for both builders; live page returned 200 and contained the `cite-link` and assistant markup.
+
 ## 2026-12-14: correct the uniform RPS baseline in code docs
 
 - `rps()` divided the squared cumulative errors by the two categories it compares, so a uniform forecast scores 5/18 = 0.2778, but the docstring and the 2026-12-12 entry here both claimed 0.3333. Ran the score on a uniform forecast to confirm 0.277778 for H and A and 0.111111 for D.

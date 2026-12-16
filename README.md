@@ -6,7 +6,7 @@
 
 Court and Pitch is an open-source lab for football analysts who want to know what a model could have predicted *before kickoff*. Estimate the probability of a home win, draw or away win, save the original forecast in SQLite, and compare it with the result later. The offline demo runs on the Python standard library.
 
-[Try the demo](#run-your-first-backtest) · [Freeze a forecast](docs/FORECAST.md) · [Follow a parlay slip](docs/SLIP_LIFECYCLE.md) · [Reproduce the EPL experiment](docs/EPL_EXPERIMENT.md) · [Preview deployment](docs/DEPLOY.md)
+[Try the demo](#run-your-first-backtest) · [Freeze a forecast](docs/FORECAST.md) · [Ask the report](docs/ASSISTANT.md) · [Follow a parlay slip](docs/SLIP_LIFECYCLE.md) · [Reproduce the EPL experiment](docs/EPL_EXPERIMENT.md) · [Preview deployment](docs/DEPLOY.md)
 
 ## What four seasons of Premier League data bought us
 
@@ -63,6 +63,14 @@ Because the snapshot is frozen after kickoff, the page labels the run as a synth
 ![Desktop match report](docs/screenshots/match-report-desktop.png)
 
 ![Phone match report](docs/screenshots/match-report-mobile.png)
+
+## Ask the report a question
+
+Both report pages include a read-only assistant. It answers only from the fields frozen on the page, and every answer lists its sources as links that jump to the exact evidence row. When the report holds no matching field, it says so instead of guessing. The assistant runs entirely in the page, so it works offline and never calls a model.
+
+![Assistant answer with clickable sources](docs/screenshots/assistant-citations.png)
+
+The [assistant guide](docs/ASSISTANT.md) lists the supported questions and how citations are resolved.
 
 ## Follow a parlay slip from freeze to settlement
 

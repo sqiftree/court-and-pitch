@@ -49,6 +49,7 @@ DEFAULT_QUOTES = ROOT / "data" / "synthetic_quotes.json"
 ASSETS_DIR = ROOT / "courtpitch" / "assets"
 SLIP_CSS_PATH = ASSETS_DIR / "slip_demo.css"
 SLIP_JS_PATH = ASSETS_DIR / "slip_demo.js"
+ASSISTANT_JS_PATH = ROOT / "courtpitch" / "assistant_page.js"
 DEFAULT_AS_OF = "2025-09-01T12:00:00+07:00"
 MARKER = "courtpitch-synthetic-parlay-slip"
 
@@ -314,6 +315,21 @@ def _status_pill_class(status: str) -> str:
     return "pill warn"
 
 
+def _anchor_id(field: str) -> str:
+    from courtpitch.assistant import citation_anchor
+
+    return html.escape(citation_anchor(field))
+
+
+def _assistant_chips(data: Mapping[str, Any]) -> str:
+    from courtpitch.assistant import suggested_questions
+
+    return "\n        ".join(
+        f'<button type="button" class="chip" data-question="{html.escape(question)}">{html.escape(question)}</button>'
+        for question in suggested_questions(data)
+    )
+
+
 def _replay_section_html(
     replay_report: Optional[Mapping[str, Any]], page_replay: bool = False
 ) -> str:
@@ -405,7 +421,7 @@ def _replay_section_html(
         )
 
         leg_cards.append(
-            f'<li class="leg-item" data-replay-leg="{html.escape(fid)}">'
+            f'<li class="leg-item" id="{_anchor_id(f"replay_report.legs.{fid}")}" data-replay-leg="{html.escape(fid)}">'
             '<div class="leg-top">'
             '<div>'
             f'<div class="leg-match">{html.escape(fleg["home"])} vs {html.escape(fleg["away"])} '
@@ -495,29 +511,29 @@ def _replay_section_html(
             This standalone HTML artifact is read-only and does not write to a database.
           </p>{reconstruction_note}
         </div>
-        <div class="slip-badges">
+        <div class="slip-badges" id="{_anchor_id('replay_report.current_settlement.status')}">
           <span class="pill {'warn' if (is_replay or reconstructed) else ''}">{html.escape(mode_badge)}</span>
           <span class="{_status_pill_class(status)}" id="replay-status-badge">{html.escape(status)}</span>
         </div>
       </div>
 
       <dl class="meta replay-meta">
-        <div><dt>Slip ID</dt><dd class="mono" id="replay-slip-id">{html.escape(slip_id)}</dd></div>
+        <div id="{_anchor_id('replay_report.slip.slip_id')}"><dt>Slip ID</dt><dd class="mono" id="replay-slip-id">{html.escape(slip_id)}</dd></div>
         <div><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(slip["cutoff"])}</dd></div>
         <div><dt>Frozen at (UTC)</dt><dd class="mono">{_stamp(slip["frozen_at"])}</dd></div>
         <div><dt>Rule version</dt><dd class="mono">{html.escape(str(slip["rule_version"]))}</dd></div>
       </dl>
 
       <div class="quote-compare">
-        <div class="compare-tile">
+        <div class="compare-tile" id="{_anchor_id('replay_report.slip.combined_quote_display')}">
           <span class="metric-label">Frozen original combined quote (immutable)</span>
           <span class="compare-num mono" id="replay-original-quote">{html.escape(orig_quote)}</span>
         </div>
-        <div class="compare-tile">
+        <div class="compare-tile" id="{_anchor_id('replay_report.current_settlement.settled_quote_display')}">
           <span class="metric-label">Settled quote (<span id="replay-rev-label">Rev {cur_ver}</span>)</span>
           <span class="compare-num mono" id="replay-settled-quote">{html.escape(settled_quote)}</span>
         </div>
-        <div class="compare-tile">
+        <div class="compare-tile" id="{_anchor_id('replay_report.slip.joint_probability_status')}">
           <span class="metric-label">Combined win probability</span>
           <span class="compare-num" id="replay-joint-prob">{html.escape(joint_text)}</span>
         </div>
@@ -572,13 +588,13 @@ def _fixture_cards_html(fixtures: List[Mapping[str, Any]]) -> str:
                 f'aria-label="{html.escape(labels[code])}, model probability {_pct(probs[code])}, synthetic quote {html.escape(quote_text)}">'
                 f'<span class="pick-top"><span class="code">{code}</span> '
                 f'<span class="pick-name">{html.escape(short_labels[code])}</span></span>'
-                f'<span class="pick-quote mono">{html.escape(quote_text)}</span>'
-                f'<span class="pick-prob mono">Model {_pct(probs[code])}</span>'
+                f'<span class="pick-quote mono" id="{_anchor_id(f"fixtures.{fid}.quotes.{code}")}">{html.escape(quote_text)}</span>'
+                f'<span class="pick-prob mono" id="{_anchor_id(f"fixtures.{fid}.probs.{code}")}">Model {_pct(probs[code])}</span>'
                 "</button>"
             )
 
         cards.append(
-            f'<article class="card fixture-card" data-fixture-card="{html.escape(fid)}">'
+            f'<article class="card fixture-card" id="{_anchor_id(f"fixtures.{fid}")}" data-fixture-card="{html.escape(fid)}">'
             '<div class="fixture-head">'
             f'<div><span class="mono fixture-id">{html.escape(fid)}</span> '
             f'<span class="tag">1X2</span></div>'
@@ -589,8 +605,9 @@ def _fixture_cards_html(fixtures: List[Mapping[str, Any]]) -> str:
             f'{"".join(buttons)}'
             "</div>"
             '<p class="fixture-foot muted">'
-            f'Prediction <span class="mono">{html.escape(str(fixture["prediction_id"])[:12])}</span> '
-            f'&middot; Schedule rev <span class="mono">{fixture["schedule_revision"]}</span> '
+            f'Prediction <span class="mono" id="{_anchor_id(f"fixtures.{fid}.prediction_id")}">{html.escape(str(fixture["prediction_id"])[:12])}</span> '
+            f'&middot; Schedule rev <span class="mono" id="{_anchor_id(f"fixtures.{fid}.schedule_revision")}">{fixture["schedule_revision"]}</span> '
+            f'&middot; History <span class="mono" id="{_anchor_id(f"fixtures.{fid}.history_size")}">{fixture["history_size"]} fixtures</span> '
             "&middot; Synthetic sample quotes shown above model probabilities"
             "</p>"
             "</article>"
@@ -611,6 +628,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     data_json = json.dumps(data, ensure_ascii=False, indent=2).replace("</", "<\\/")
     replay_html = _replay_section_html(replay_report, page_replay=replay)
     inline_css = _load_inline_asset(SLIP_CSS_PATH, "</style>")
+    assistant_js = ASSISTANT_JS_PATH.read_text(encoding="utf-8").strip().replace("</", "<\\/")
     inline_js = _load_inline_asset(SLIP_JS_PATH, "</script>")
 
     return f"""<!doctype html>
@@ -638,7 +656,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     <p class="hero-sub">Select home, draw or away outcomes across distinct pre-match fixtures. Model probabilities come from the frozen forecast; synthetic decimal quotes are shown separately. No staking, payout or bet placement.</p>
   </header>
 
-  <section class="banner" data-run-status="{status_key}" aria-labelledby="status-heading">
+  <section class="banner" id="{_anchor_id('run.replay')}" data-run-status="{status_key}" aria-labelledby="status-heading">
     <strong id="status-heading"><span class="pill {'warn' if replay else ''}">{status_label}</span></strong>
     <p>{html.escape(note)}</p>
   </section>
@@ -697,14 +715,31 @@ def render_page(data: Mapping[str, Any]) -> str:
       </aside>
     </div>
 
+    <section class="card assistant" style="margin-top:1rem;" aria-labelledby="ask-heading">
+      <h2 id="ask-heading">Ask this report <span class="tag">read-only</span></h2>
+      <p class="muted assistant-intro">Answers come only from the frozen fixture forecasts, synthetic sample quotes, snapshot provenance and any embedded slip replay above. When evidence is absent, the assistant abstains instead of guessing.</p>
+      <form class="ask-form" id="ask-form" autocomplete="off">
+        <label class="visually-hidden" for="ask-input">Your question about this slip report</label>
+        <input id="ask-input" name="question" type="text" placeholder="e.g. what are the frozen probabilities?" maxlength="200">
+        <button type="submit">Ask</button>
+      </form>
+      <div class="chips" id="ask-chips">
+        {_assistant_chips(data)}
+      </div>
+      <div class="answer" id="ask-answer" role="status" aria-live="polite" hidden>
+        <p class="answer-text" id="ask-text"></p>
+        <p class="answer-cites" id="ask-cites" hidden></p>
+      </div>
+    </section>
+
     <section class="card" style="margin-top:1rem;" aria-labelledby="provenance-heading">
       <h2 id="provenance-heading">Forecast and quote provenance</h2>
       <dl class="meta">
-        <div><dt>Mode</dt><dd><span class="pill">{html.escape(str(run["mode"]))}</span></dd></div>
-        <div><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(run["as_of"])}</dd></div>
+        <div id="{_anchor_id('run.mode')}"><dt>Mode</dt><dd><span class="pill">{html.escape(str(run["mode"]))}</span></dd></div>
+        <div id="{_anchor_id('run.as_of')}"><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(run["as_of"])}</dd></div>
         <div><dt>Run recorded at (UTC)</dt><dd class="mono">{_stamp(run["frozen_at"])}</dd></div>
-        <div><dt>Snapshot hash</dt><dd class="mono">{html.escape(str(run["snapshot_hash"]))}</dd></div>
-        <div><dt>Quote source</dt><dd class="mono">{html.escape(str(quote_meta.get("source", "synthetic-sample")))} ({html.escape(str(quote_meta.get("quote_version", "v1")))}, synthetic only)</dd></div>
+        <div id="{_anchor_id('run.snapshot_hash')}"><dt>Snapshot hash</dt><dd class="mono">{html.escape(str(run["snapshot_hash"]))}</dd></div>
+        <div id="{_anchor_id('quote_meta.source')}"><dt>Quote source</dt><dd class="mono">{html.escape(str(quote_meta.get("source", "synthetic-sample")))} ({html.escape(str(quote_meta.get("quote_version", "v1")))}, synthetic only)</dd></div>
         <div><dt>Quote observed (UTC)</dt><dd class="mono">{_stamp(quote_meta.get("observed_at"))}</dd></div>
         <div><dt>Market rule</dt><dd>{html.escape(str(quote_meta.get("market_rule", "Football 1X2 normal time plus injury time")))}</dd></div>
       </dl>
@@ -718,6 +753,9 @@ def render_page(data: Mapping[str, Any]) -> str:
 
 <script type="application/json" id="slip-data">
 {data_json}
+</script>
+<script>
+{assistant_js}
 </script>
 <script>
 {inline_js}

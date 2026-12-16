@@ -14,7 +14,12 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from courtpitch.assistant import answer_question, suggested_questions
+from courtpitch.assistant import answer_question, citation_anchor, suggested_questions
+
+try:
+    from tests.test_assistant import SLIP_DRAFT_DATA, SLIP_REPLAY_DATA
+except ImportError:  # pragma: no cover - direct unittest discovery from tests/
+    from test_assistant import SLIP_DRAFT_DATA, SLIP_REPLAY_DATA  # type: ignore[no-redef]
 
 JS_PATH = Path(__file__).resolve().parents[1] / "courtpitch" / "assistant_page.js"
 
@@ -58,6 +63,26 @@ QUESTIONS = [
     "who will win the world cup in 2030?",
     "   ",
     "tell me about injuries",
+    "what is the schedule revision?",
+]
+
+SLIP_QUESTIONS = [
+    "What are the frozen probabilities?",
+    "What is the Delta win probability?",
+    "What is the Alpha home probability?",
+    "What are the synthetic quotes?",
+    "What are the quotes for Beta vs Delta?",
+    "What is the slip settlement status?",
+    "Why was a leg void?",
+    "What is the combined win probability?",
+    "Which fixtures are in this report?",
+    "What is the cutoff and snapshot hash?",
+    "How many matches are in history?",
+    "What is the schedule revision?",
+    "What mode is this run?",
+    "who will win Real Madrid vs Barcelona?",
+    "Are there any injuries?",
+    "   ",
 ]
 
 
@@ -68,7 +93,8 @@ def _node() -> str:
     return path
 
 
-def _run_node(questions: list) -> list:
+def _run_node(questions: list, payload: dict | None = None) -> list:
+    target = DATA if payload is None else payload
     harness = (
         "const assistant = require(%s);\n"
         "const data = %s;\n"
@@ -76,7 +102,7 @@ def _run_node(questions: list) -> list:
         "process.stdout.write(JSON.stringify(questions.map(q => assistant.answer(q, data))));\n"
     ) % (
         json.dumps(str(JS_PATH)),
-        json.dumps(DATA),
+        json.dumps(target),
         json.dumps(questions),
     )
     proc = subprocess.run(
@@ -98,12 +124,41 @@ class TestJsPythonParity(unittest.TestCase):
                 self.assertEqual(js.get("abstain"), py["abstain"])
                 self.assertEqual(js.get("answer"), py["answer"])
                 self.assertEqual(js.get("citations"), py["citations"])
+                self.assertEqual(js.get("citation_links"), py["citation_links"])
 
     def test_suggested_questions_still_parity(self):
         js_answers = _run_node(suggested_questions())
         for question, js in zip(suggested_questions(), js_answers):
             with self.subTest(question=question):
                 self.assertEqual(js.get("answer"), answer_question(question, DATA)["answer"])
+
+    def test_slip_draft_and_replay_parity(self):
+        for label, payload in (("draft", SLIP_DRAFT_DATA), ("replay", SLIP_REPLAY_DATA)):
+            qs = list(SLIP_QUESTIONS) + suggested_questions(payload)
+            js_answers = _run_node(qs, payload)
+            for question, js in zip(qs, js_answers):
+                with self.subTest(mode=label, question=question):
+                    py = answer_question(question, payload)
+                    self.assertEqual(js.get("abstain"), py["abstain"])
+                    self.assertEqual(js.get("answer"), py["answer"])
+                    self.assertEqual(js.get("citations"), py["citations"])
+                    self.assertEqual(js.get("citation_links"), py["citation_links"])
+
+    def test_citation_anchor_helper_parity(self):
+        fields = [
+            "prediction.probs.H",
+            "run.snapshot_hash",
+            "fixtures.SYN-UP-U1.probs.H",
+            "replay_report.current_settlement.settled_quote_display",
+        ]
+        harness = (
+            "const assistant = require(%s);\n"
+            "const fields = %s;\n"
+            "process.stdout.write(JSON.stringify(fields.map(f => assistant.citationAnchor(f))));\n"
+        ) % (json.dumps(str(JS_PATH)), json.dumps(fields))
+        proc = subprocess.run([_node(), "-e", harness], capture_output=True, text=True, check=True)
+        js_anchors = json.loads(proc.stdout)
+        self.assertEqual(js_anchors, [citation_anchor(f) for f in fields])
 
 
 if __name__ == "__main__":

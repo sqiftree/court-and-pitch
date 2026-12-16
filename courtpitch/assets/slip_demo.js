@@ -381,6 +381,12 @@
           const fleg = frozenLegsById.get(sleg.fixture_id);
           const li = document.createElement("li");
           li.className = "leg-item";
+          const legSlug = String(sleg.fixture_id || "")
+            .replace(/[^A-Za-z0-9_-]+/g, "-")
+            .replace(/^-+|-+$/g, "");
+          if (legSlug) {
+            li.id = "evidence-replay_report-legs-" + legSlug;
+          }
           li.setAttribute("data-replay-leg", sleg.fixture_id);
 
           const top = document.createElement("div");
@@ -479,4 +485,15 @@
   }
 
   renderSlip();
+  if (typeof window !== "undefined" && window.CourtPitchAssistant && typeof window.CourtPitchAssistant.mount === "function") {
+    window.CourtPitchAssistant.mount({
+      dataScriptId: "slip-data",
+      formId: "ask-form",
+      inputId: "ask-input",
+      outputId: "ask-answer",
+      answerId: "ask-text",
+      citationsId: "ask-cites",
+      chipSelector: "#ask-chips .chip",
+    });
+  }
 })();

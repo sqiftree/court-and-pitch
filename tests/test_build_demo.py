@@ -261,6 +261,41 @@ class BuildDemoTest(unittest.TestCase):
         self.assertEqual(later[0]["status"], "postponed")
         self.assertIn("not linked", html)
 
+    def test_assistant_citations_resolve_to_clickable_evidence_anchors(self) -> None:
+        from courtpitch.assistant import answer_question, suggested_questions
+
+        with tempfile.TemporaryDirectory() as temporary:
+            html = self.build(Path(temporary) / "report")
+        data = embedded_report(html)
+
+        probes = list(suggested_questions(data)) + [
+            "What is the home win probability?",
+            "What is the draw probability?",
+            "What is the away win probability?",
+            "What is the schedule revision?",
+            "What mode is this run?",
+        ]
+        seen_anchors: set[str] = set()
+        for question in probes:
+            res = answer_question(question, data)
+            self.assertFalse(res["abstain"], question)
+            self.assertTrue(res["citation_links"], question)
+            for link in res["citation_links"]:
+                anchor_id = link["href"].lstrip("#")
+                seen_anchors.add(anchor_id)
+                self.assertIn(f'id="{anchor_id}"', html, f"missing anchor for {link['field']}")
+
+        self.assertGreaterEqual(len(seen_anchors), 12)
+        self.assertIn(":target", html)
+        self.assertIn("cite-link", html)
+
+    def test_responsive_grid_and_touch_target_guards_present(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            html = self.build(Path(temporary) / "report")
+
+        self.assertIn("minmax(0, 1.15fr) minmax(0, 0.85fr)", html)
+        self.assertIn("min-height: 2.75rem", html)
+
 
 if __name__ == "__main__":
     unittest.main()

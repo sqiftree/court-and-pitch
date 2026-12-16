@@ -388,15 +388,21 @@ def _stamp(value: Optional[str]) -> str:
     return html.escape((value or "unknown").replace("T", " ", 1))
 
 
-def _assistant_chips() -> str:
+def _assistant_chips(data: Optional[Mapping[str, Any]] = None) -> str:
     """Prompt chips for the read-only assistant, drawn from the Python module."""
 
     from courtpitch.assistant import suggested_questions
 
     return "\n        ".join(
-        f'<button type="button" class="chip">{html.escape(question)}</button>'
-        for question in suggested_questions()
+        f'<button type="button" class="chip" data-question="{html.escape(question)}">{html.escape(question)}</button>'
+        for question in suggested_questions(data)
     )
+
+
+def _anchor_id(field: str) -> str:
+    from courtpitch.assistant import citation_anchor
+
+    return html.escape(citation_anchor(field))
 
 
 def _assistant_script() -> str:
@@ -410,8 +416,9 @@ def _outcome_rows(probs: Mapping[str, float], home: str, away: str) -> str:
     names = {"H": f"{home} win", "D": "Draw", "A": f"{away} win"}
     rows = []
     for code in ("H", "D", "A"):
+        anchor = _anchor_id(f"prediction.probs.{code}")
         rows.append(
-            "<tr>"
+            f'<tr id="{anchor}">'
             f'<th scope="row"><span class="code">{code}</span> {html.escape(names[code])}</th>'
             f'<td class="num">{_pct(probs[code])}</td>'
             f'<td class="num mono">{probs[code]:.3f}</td>'
@@ -601,10 +608,11 @@ def render_page(data: Mapping[str, Any]) -> str:
   .banner strong {{ display: block; margin-bottom: 0.2rem; }}
   .banner p {{ margin: 0; color: #4a3a16; }}
   .grid {{ display: grid; gap: 1rem; margin-top: 1rem; }}
-  @media (min-width: 760px) {{
-    .grid.two {{ grid-template-columns: 1.15fr 0.85fr; }}
+  @media (min-width: 860px) {{
+    .grid.two {{ grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); }}
   }}
   .card {{
+    min-width: 0;
     background: var(--card);
     border: 1px solid var(--line);
     border-radius: 16px;
@@ -677,14 +685,14 @@ def render_page(data: Mapping[str, Any]) -> str:
   dl.meta {{ margin: 0; }}
   dl.meta div {{
     display: grid;
-    grid-template-columns: 8.5rem 1fr;
+    grid-template-columns: minmax(7rem, 8.5rem) minmax(0, 1fr);
     gap: 0.5rem;
     padding: 0.42rem 0;
     border-bottom: 1px solid #eef3ef;
   }}
   dl.meta div:last-child {{ border-bottom: 0; }}
-  dt {{ color: var(--muted); font-size: 0.82rem; }}
-  dd {{ margin: 0; min-width: 0; overflow-wrap: normal; font-size: 0.82rem; }}
+  dt {{ color: var(--muted); font-size: 0.82rem; min-width: 0; }}
+  dd {{ margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 0.82rem; }}
   dd .hash {{ overflow-wrap: anywhere; }}
   .pill {{
     display: inline-block;
@@ -720,20 +728,22 @@ def render_page(data: Mapping[str, Any]) -> str:
   .assistant-intro {{ font-size: 0.85rem; margin: 0 0 0.8rem; }}
   .ask-form {{ display: flex; gap: 0.5rem; align-items: stretch; }}
   .ask-form input {{
-    flex: 1 1 auto; min-width: 0; border: 1px solid var(--line);
+    flex: 1 1 auto; min-width: 0; min-height: 2.75rem; border: 1px solid var(--line);
     border-radius: 10px; padding: 0.55rem 0.7rem; font: inherit; font-size: 0.95rem;
     background: var(--paper); color: var(--ink);
   }}
   .ask-form input:focus-visible {{ outline: 3px solid #2f8f61; outline-offset: 1px; }}
   .ask-form button {{
-    border: 0; border-radius: 10px; padding: 0 1rem; font: inherit; font-weight: 600;
+    min-height: 2.75rem; border: 0; border-radius: 10px; padding: 0 1.1rem; font: inherit; font-weight: 600;
     background: var(--pitch); color: #fff; cursor: pointer;
   }}
   .ask-form button:focus-visible {{ outline: 3px solid #2f8f61; outline-offset: 2px; }}
-  .chips {{ display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.7rem 0 0; }}
+  .chips {{ display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.7rem 0 0; }}
   .chip {{
-    font-size: 0.78rem; border: 1px solid var(--line); background: var(--pitch-soft);
-    color: var(--pitch); border-radius: 999px; padding: 0.28rem 0.7rem; cursor: pointer;
+    display: inline-flex; align-items: center; min-height: 2.75rem;
+    font-size: 0.8rem; border: 1px solid var(--line); background: var(--pitch-soft);
+    color: var(--pitch); border-radius: 999px; padding: 0.35rem 0.8rem; cursor: pointer;
+    font-family: inherit; text-align: left;
   }}
   .chip:hover {{ border-color: #9ec4ad; }}
   .answer {{
@@ -742,14 +752,42 @@ def render_page(data: Mapping[str, Any]) -> str:
   }}
   .answer.abstain {{ background: var(--warn-bg); border-color: var(--warn-line); border-left: 5px solid var(--warn-line); }}
   .answer-text {{ margin: 0; font-size: 0.92rem; }}
-  .answer-cites {{ margin: 0.45rem 0 0; font-size: 0.74rem; color: var(--muted); }}
-  .answer-cites code {{
+  .answer-cites {{
+    margin: 0.5rem 0 0; font-size: 0.78rem; color: var(--muted);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.35rem;
+  }}
+  .cite-label {{ font-weight: 600; color: var(--muted); }}
+  .cite-link {{
+    display: inline-flex; align-items: center; min-height: 1.9rem;
+    text-decoration: none; border-radius: 6px;
+  }}
+  .cite-link code {{
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-    background: var(--pitch-soft); color: var(--pitch); border-radius: 4px; padding: 0 0.25rem;
+    background: var(--pitch-soft); color: var(--pitch); border: 1px solid #c3dccb;
+    border-radius: 5px; padding: 0.12rem 0.38rem; text-decoration: underline;
+    text-underline-offset: 2px;
+  }}
+  .cite-link:hover code {{ background: #d4e8db; border-color: var(--pitch); }}
+  [id^="evidence-"] {{ scroll-margin-top: 1.2rem; }}
+  [id^="evidence-"]:target {{
+    outline: 2.5px solid var(--pitch);
+    outline-offset: 3px;
+    background-color: var(--pitch-soft);
+    border-radius: 6px;
+  }}
+  tr[id^="evidence-"]:target th,
+  tr[id^="evidence-"]:target td {{
+    background-color: var(--pitch-soft);
+  }}
+  header.hero [id^="evidence-"]:target {{
+    outline-color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.2);
+    padding: 0 0.2rem;
   }}
   @media (max-width: 720px) {{
     .ask-form {{ flex-direction: column; }}
     .ask-form button {{ width: 100%; padding: 0.55rem; }}
+    .cite-link {{ min-height: 2.75rem; padding: 0.2rem 0; }}
   }}
   a {{ color: var(--pitch); }}
   :focus-visible {{ outline: 3px solid #2f8f61; outline-offset: 2px; }}
@@ -812,8 +850,8 @@ def render_page(data: Mapping[str, Any]) -> str:
 <div class="wrap">
   <header class="hero">
     <span class="eyebrow">Synthetic data</span>
-    <h1>{html.escape(home)} vs {html.escape(away)}</h1>
-    <p class="fixture-meta">Fixture <span class="mono">{html.escape(fixture["fixture_id"])}</span> &middot; kickoff {_time(fixture["kickoff"])}</p>
+    <h1><span id="{_anchor_id('fixture.home')}">{html.escape(home)}</span> vs <span id="{_anchor_id('fixture.away')}">{html.escape(away)}</span></h1>
+    <p class="fixture-meta">Fixture <span class="mono" id="{_anchor_id('fixture.fixture_id')}">{html.escape(fixture["fixture_id"])}</span> &middot; kickoff {_time(fixture["kickoff"])}</p>
     <div class="scoreline" aria-hidden="true">
       <span class="team">{html.escape(home)}</span>
       <span class="versus">vs</span>
@@ -821,7 +859,7 @@ def render_page(data: Mapping[str, Any]) -> str:
     </div>
   </header>
 
-  <section class="banner" data-run-status="{status_key}" aria-labelledby="status-heading">
+  <section class="banner" id="{_anchor_id('run.replay')}" data-run-status="{status_key}" aria-labelledby="status-heading">
     <strong id="status-heading"><span class="pill {'warn' if replay else ''}">{status_label}</span></strong>
     <p>{html.escape(note)}</p>
   </section>
@@ -850,16 +888,17 @@ def render_page(data: Mapping[str, Any]) -> str:
       <section class="card" aria-labelledby="run-heading">
         <h2 id="run-heading">Snapshot provenance</h2>
         <dl class="meta">
-          <div><dt>Mode</dt><dd><span class="pill">{html.escape(str(run["mode"]))}</span></dd></div>
-          <div><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(run["as_of"])}</dd></div>
+          <div id="{_anchor_id('run.mode')}"><dt>Mode</dt><dd><span class="pill">{html.escape(str(run["mode"]))}</span></dd></div>
+          <div id="{_anchor_id('run.as_of')}"><dt>Cutoff (UTC)</dt><dd class="mono">{_stamp(run["as_of"])}</dd></div>
           <div><dt>Run recorded at (UTC)</dt><dd class="mono">{_stamp(run["frozen_at"])}</dd></div>
-          <div><dt>Snapshot hash</dt><dd class="mono"><span class="hash">{_iso(run["snapshot_hash"])}</span></dd></div>
-          <div><dt>Prediction ID</dt><dd class="mono"><span class="hash">{_iso(prediction["prediction_id"])}</span></dd></div>
-          <div><dt>Fixture revision</dt><dd class="mono">{schedule["revision"]} ({html.escape(str(schedule["status"]))})</dd></div>
+          <div id="{_anchor_id('run.snapshot_hash')}"><dt>Snapshot hash</dt><dd class="mono"><span class="hash">{_iso(run["snapshot_hash"])}</span></dd></div>
+          <div id="{_anchor_id('prediction.prediction_id')}"><dt>Prediction ID</dt><dd class="mono"><span class="hash">{_iso(prediction["prediction_id"])}</span></dd></div>
+          <div id="{_anchor_id('prediction.history_size')}"><dt>History size</dt><dd class="mono">{prediction["history_size"]} completed fixtures</dd></div>
+          <div id="{_anchor_id('schedule.revision')}"><dt>Fixture revision</dt><dd class="mono">{schedule["revision"]} ({html.escape(str(schedule["status"]))})</dd></div>
           <div><dt>Linked kickoff</dt><dd class="mono">{_stamp(schedule["kickoff"])}</dd></div>
         </dl>
         <h3>Schedule history</h3>
-        {later_block}
+        <div id="{_anchor_id('schedule.later_revisions')}">{later_block}</div>
       </section>
     </div>
 
@@ -888,11 +927,11 @@ def render_page(data: Mapping[str, Any]) -> str:
         <button type="submit">Ask</button>
       </form>
       <div class="chips" id="ask-chips">
-        {_assistant_chips()}
+        {_assistant_chips(data)}
       </div>
       <div class="answer" id="ask-answer" role="status" aria-live="polite" hidden>
         <p class="answer-text" id="ask-text"></p>
-        <p class="answer-cites" id="ask-cites"></p>
+        <p class="answer-cites" id="ask-cites" hidden></p>
       </div>
     </section>
 
@@ -924,41 +963,15 @@ def render_page(data: Mapping[str, Any]) -> str:
 </script>
 <script>
 {_assistant_script()}
-(function () {{
-  "use strict";
-  var data = JSON.parse(document.getElementById("report-data").textContent);
-  var form = document.getElementById("ask-form");
-  var input = document.getElementById("ask-input");
-  var box = document.getElementById("ask-answer");
-  var text = document.getElementById("ask-text");
-  var cites = document.getElementById("ask-cites");
-
-  function show(question) {{
-    var res = window.CourtPitchAssistant.answer(question, data);
-    box.hidden = false;
-    box.classList.toggle("abstain", res.abstain);
-    text.textContent = res.answer;
-    cites.textContent = "";
-    res.citations.forEach(function (field) {{
-      if (cites.childNodes.length) cites.appendChild(document.createTextNode(" "));
-      var code = document.createElement("code");
-      code.textContent = field;
-      cites.appendChild(code);
-    }});
-  }}
-
-  form.addEventListener("submit", function (event) {{
-    event.preventDefault();
-    show(input.value);
-  }});
-
-  document.getElementById("ask-chips").addEventListener("click", function (event) {{
-    var chip = event.target.closest(".chip");
-    if (!chip) return;
-    input.value = chip.textContent;
-    show(chip.textContent);
-  }});
-}})();
+window.CourtPitchAssistant.mount({{
+  dataScriptId: "report-data",
+  formId: "ask-form",
+  inputId: "ask-input",
+  outputId: "ask-answer",
+  answerId: "ask-text",
+  citationsId: "ask-cites",
+  chipSelector: "#ask-chips .chip"
+}});
 </script>
 </body>
 </html>

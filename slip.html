@@ -1,0 +1,1948 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="courtpitch-synthetic-parlay-slip">
+<meta name="description" content="Synthetic two-fixture football 1X2 parlay slip simulator with frozen model probabilities and replay settlement history.">
+<title>Court and Pitch: synthetic 1X2 parlay slip</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #14201b;
+  --muted: #55665d;
+  --paper: #f5f7f4;
+  --card: #ffffff;
+  --line: #d9e2db;
+  --pitch: #1d6b45;
+  --pitch-dark: #14492f;
+  --pitch-soft: #e4f0e8;
+  --warn-bg: #fff4df;
+  --warn-line: #d9a441;
+  --danger: #8f2d2d;
+  --danger-soft: #fdeeee;
+  --void-bg: #edf1f5;
+  --void-ink: #3c4f63;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+.skip {
+  position: absolute;
+  left: -999px;
+  top: 0;
+  background: var(--ink);
+  color: #fff;
+  padding: 0.6rem 1rem;
+  z-index: 10;
+}
+.skip:focus { left: 0.75rem; top: 0.75rem; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 1.25rem 1.1rem 3rem; }
+header.hero {
+  background: linear-gradient(160deg, #143d2c 0%, #1d6b45 62%, #2c7f55 100%);
+  color: #fff;
+  border-radius: 18px;
+  padding: 1.35rem 1.4rem;
+}
+.eyebrow-row { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+.eyebrow {
+  display: inline-block;
+  font-size: 0.73rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+}
+h1 { font-size: clamp(1.45rem, 4vw, 2.05rem); line-height: 1.18; margin: 0.75rem 0 0.35rem; }
+.hero-sub { margin: 0; color: #d8ece1; font-size: 0.94rem; max-width: 68ch; }
+.banner {
+  margin-top: 1rem;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+  border-left: 6px solid var(--warn-line);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+}
+.banner strong { display: block; margin-bottom: 0.2rem; }
+.banner p { margin: 0; color: #4a3a16; font-size: 0.9rem; }
+.pill {
+  display: inline-block;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 0.12rem 0.55rem;
+  background: var(--pitch-soft);
+  color: var(--pitch);
+  border: 1px solid #bcd8c6;
+}
+.pill.warn { background: var(--warn-bg); color: #7a5410; border-color: #e6c98b; }
+.pill.status-won { background: var(--pitch-soft); color: var(--pitch-dark); border-color: #9ec8ae; }
+.pill.status-lost { background: var(--danger-soft); color: var(--danger); border-color: #e2b8b8; }
+.pill.status-void { background: var(--void-bg); color: var(--void-ink); border-color: #c5d1de; }
+.replay-card { margin-top: 1rem; border-left: 5px solid var(--pitch); }
+.replay-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+.replay-meta { margin-bottom: 0.85rem; }
+.quote-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.65rem;
+}
+.compare-tile {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.7rem 0.85rem;
+  background: #fafcfa;
+}
+.compare-num { display: block; font-size: 1.18rem; font-weight: 700; margin-top: 0.15rem; }
+.rev-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.rev-btn {
+  appearance: none;
+  border: 1.5px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 0.45rem 0.75rem;
+  min-height: 2.75rem;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.rev-btn:hover { border-color: var(--pitch); }
+.rev-btn[aria-pressed="true"] {
+  background: var(--pitch);
+  border-color: var(--pitch-dark);
+  color: #fff;
+  font-weight: 600;
+}
+.leg-detail {
+  margin: 0.5rem 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: #f5f8f5;
+  border-radius: 8px;
+  padding: 0.35rem 0.55rem;
+}
+.result-log {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  display: grid;
+  gap: 0.28rem;
+}
+.layout {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+  align-items: start;
+}
+@media (min-width: 820px) {
+  .layout { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); }
+  .slip-panel { position: sticky; top: 1rem; }
+}
+.fixtures-col { display: grid; gap: 0.9rem; min-width: 0; }
+.card {
+  min-width: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1.05rem 1.1rem 1.15rem;
+  box-shadow: 0 1px 2px rgba(20, 32, 27, 0.04);
+}
+.card h2 { font-size: 1.02rem; margin: 0 0 0.75rem; }
+.card h3 { font-size: 1.05rem; margin: 0.4rem 0 0.75rem; }
+.fixture-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.fixture-id { font-weight: 600; color: var(--ink); }
+.tag {
+  font-size: 0.68rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.08rem 0.48rem;
+  margin-left: 0.3rem;
+}
+.pick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+.pick-btn {
+  appearance: none;
+  border: 1.5px solid var(--line);
+  background: #fbfcfb;
+  color: var(--ink);
+  border-radius: 12px;
+  padding: 0.65rem 0.5rem;
+  min-height: 4.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18rem;
+  cursor: pointer;
+  text-align: center;
+  font: inherit;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.pick-btn:hover { border-color: var(--pitch); background: #f2f8f4; }
+.pick-btn[aria-pressed="true"] {
+  background: var(--pitch);
+  border-color: var(--pitch-dark);
+  color: #fff;
+}
+.pick-btn[aria-pressed="true"] .code {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+.pick-btn[aria-pressed="true"] .pick-prob { color: #d9efe3; }
+.pick-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.pick-quote { font-size: 1.08rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pick-prob { font-size: 0.74rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.code {
+  display: inline-block;
+  min-width: 1.25rem;
+  text-align: center;
+  font-size: 0.7rem;
+  background: var(--pitch-soft);
+  color: var(--pitch);
+  border-radius: 5px;
+  padding: 0 0.22rem;
+}
+.fixture-foot { margin: 0.7rem 0 0; font-size: 0.77rem; }
+.slip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+.slip-head h2 { margin: 0; }
+.slip-badges { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.65rem;
+  height: 1.65rem;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  background: var(--pitch);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.status-line {
+  margin: 0 0 0.7rem;
+  min-height: 1.35rem;
+  font-size: 0.82rem;
+  color: var(--pitch-dark);
+}
+.drift-banner {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  margin-bottom: 0.7rem;
+  font-size: 0.82rem;
+  color: #4a3a16;
+}
+.drift-banner strong { display: block; margin-bottom: 0.25rem; }
+.btn-ack {
+  margin-top: 0.45rem;
+  appearance: none;
+  border: 1px solid #9b7223;
+  background: #fff;
+  color: #5d4008;
+  border-radius: 8px;
+  padding: 0.4rem 0.75rem;
+  min-height: 2.75rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-ack:hover { background: #fef7e6; }
+.slip-empty {
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 1rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.leg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.leg-item {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.75rem 0.8rem;
+  background: #fcfdfc;
+}
+.leg-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.leg-match { font-weight: 650; font-size: 0.92rem; }
+.leg-meta { font-size: 0.76rem; color: var(--muted); margin-top: 0.15rem; overflow-wrap: anywhere; }
+.leg-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #e9efe9;
+  font-size: 0.82rem;
+}
+.metric-label { display: block; font-size: 0.72rem; color: var(--muted); }
+.metric-val { font-weight: 650; font-variant-numeric: tabular-nums; }
+.btn-remove {
+  appearance: none;
+  border: 1px solid #e2c0c0;
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-radius: 8px;
+  padding: 0.35rem 0.65rem;
+  min-height: 2.75rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.btn-remove:hover { background: #f9d9d9; }
+.btn-clear {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 0.4rem 0.75rem;
+  min-height: 2.75rem;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.btn-clear:hover { border-color: var(--ink); color: var(--ink); }
+.btn-clear:disabled { opacity: 0.5; cursor: not-allowed; }
+.review-box {
+  margin-top: 0.85rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.8rem;
+  display: grid;
+  gap: 0.65rem;
+}
+.review-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+.review-label { font-size: 0.84rem; color: var(--muted); }
+.review-value { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.review-note { margin: 0; font-size: 0.78rem; color: var(--muted); }
+.slip-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.45rem; margin-top: 0.4rem; }
+.cmd {
+  margin: 0.3rem 0 0;
+  background: #101a15;
+  color: #e7f1ea;
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  font-size: 0.76rem;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+dl.meta { margin: 0; }
+dl.meta div {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 9.5rem) minmax(0, 1fr);
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid #eef3ef;
+}
+dl.meta div:last-child { border-bottom: 0; }
+dt { color: var(--muted); font-size: 0.82rem; min-width: 0; }
+dd { margin: 0; min-width: 0; font-size: 0.82rem; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+.muted { color: var(--muted); }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.assistant-intro { font-size: 0.85rem; margin: 0 0 0.8rem; }
+.ask-form { display: flex; gap: 0.5rem; align-items: stretch; }
+.ask-form input {
+  flex: 1 1 auto; min-width: 0; min-height: 2.75rem; border: 1px solid var(--line);
+  border-radius: 10px; padding: 0.55rem 0.7rem; font: inherit; font-size: 0.95rem;
+  background: var(--paper); color: var(--ink);
+}
+.ask-form input:focus-visible { outline: 3px solid #2f8f61; outline-offset: 1px; }
+.ask-form button {
+  min-height: 2.75rem; border: 0; border-radius: 10px; padding: 0 1.1rem; font: inherit; font-weight: 600;
+  background: var(--pitch); color: #fff; cursor: pointer;
+}
+.ask-form button:focus-visible { outline: 3px solid #2f8f61; outline-offset: 2px; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.7rem 0 0; }
+.chip {
+  display: inline-flex; align-items: center; min-height: 2.75rem;
+  font-size: 0.8rem; border: 1px solid var(--line); background: var(--pitch-soft);
+  color: var(--pitch); border-radius: 999px; padding: 0.35rem 0.8rem; cursor: pointer;
+  font-family: inherit; text-align: left;
+}
+.chip:hover { border-color: #9ec4ad; }
+.answer {
+  margin-top: 0.8rem; border: 1px solid var(--line); border-radius: 12px;
+  background: #fbfdfb; padding: 0.75rem 0.85rem;
+}
+.answer.abstain { background: var(--warn-bg); border-color: var(--warn-line); border-left: 5px solid var(--warn-line); }
+.answer-text { margin: 0; font-size: 0.92rem; }
+.answer-cites {
+  margin: 0.5rem 0 0; font-size: 0.78rem; color: var(--muted);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.35rem;
+}
+.cite-label { font-weight: 600; color: var(--muted); }
+.cite-link {
+  display: inline-flex; align-items: center; min-height: 1.9rem;
+  text-decoration: none; border-radius: 6px;
+}
+.cite-link code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  background: var(--pitch-soft); color: var(--pitch); border: 1px solid #c3dccb;
+  border-radius: 5px; padding: 0.12rem 0.38rem; text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cite-link:hover code { background: #d4e8db; border-color: var(--pitch); }
+[id^="evidence-"] { scroll-margin-top: 1.2rem; }
+[id^="evidence-"]:target {
+  outline: 2.5px solid var(--pitch);
+  outline-offset: 3px;
+  background-color: var(--pitch-soft);
+  border-radius: 6px;
+}
+.pick-btn[aria-pressed="true"] [id^="evidence-"]:target {
+  outline-color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.2);
+}
+a { color: var(--pitch); }
+footer { margin-top: 1.3rem; color: var(--muted); font-size: 0.8rem; }
+:focus-visible { outline: 3px solid #2f8f61; outline-offset: 2px; }
+@media (max-width: 720px) {
+  .wrap { padding: 0.75rem 0.75rem 2rem; }
+  header.hero { border-radius: 14px; padding: 1.05rem 0.95rem; }
+  .card { padding: 0.95rem 0.85rem 1rem; border-radius: 13px; }
+  .pick-grid { gap: 0.4rem; }
+  .pick-btn { padding: 0.55rem 0.3rem; min-height: 4.35rem; }
+  .pick-top { font-size: 0.78rem; }
+  .pick-quote { font-size: 1rem; }
+  .pick-prob { font-size: 0.7rem; }
+  dl.meta div { grid-template-columns: 1fr; gap: 0.1rem; }
+  .ask-form { flex-direction: column; }
+  .ask-form button { width: 100%; padding: 0.55rem; }
+  .cite-link { min-height: 2.75rem; padding: 0.2rem 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<nav aria-label="Demo pages" style="display:flex;gap:.75rem;justify-content:center;align-items:center;padding:.6rem 1rem;font:600 14px/1.4 system-ui,sans-serif;background:#0f172a;color:#e2e8f0"><a href="index.html" style="color:inherit;text-decoration:none;padding:.15rem .4rem;border-radius:4px">Match report</a><a href="slip.html" style="color:inherit;text-decoration:none;padding:.15rem .4rem;border-radius:4px;background:#e2e8f0;color:#0f172a" aria-current="page">Slip report</a></nav>
+
+<a class="skip" href="#main">Skip to the slip simulator</a>
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow-row">
+      <span class="eyebrow">Synthetic data</span>
+      <span class="eyebrow">Synthetic sample quotes</span>
+      <span class="eyebrow">Educational simulator</span>
+    </div>
+    <h1>Synthetic 1X2 parlay slip</h1>
+    <p class="hero-sub">Select home, draw or away outcomes across distinct pre-match fixtures. Model probabilities come from the frozen forecast; synthetic decimal quotes are shown separately. No staking, payout or bet placement.</p>
+  </header>
+
+  <section class="banner" id="evidence-run-replay" data-run-status="synthetic-replay" aria-labelledby="status-heading">
+    <strong id="status-heading"><span class="pill warn">Synthetic replay</span></strong>
+    <p>Forecast run recorded at 2026-12-16T02:03:56.009532+00:00, after kickoff, so this page is a synthetic replay and not an on-time forecast. Slip timestamps use the simulated scenario clock.</p>
+  </section>
+
+  <main id="main">
+    
+
+    <div class="layout">
+      <section class="fixtures-col" aria-labelledby="fixtures-heading">
+        <h2 id="fixtures-heading" style="margin:0.2rem 0 0;font-size:1rem;">Draft synthetic fixtures (1X2)</h2>
+        <article class="card fixture-card" id="evidence-fixtures-SYN-UP-U1" data-fixture-card="SYN-UP-U1"><div class="fixture-head"><div><span class="mono fixture-id">SYN-UP-U1</span> <span class="tag">1X2</span></div><span class="fixture-kickoff">Sat 06 Sep 2025, 12:00 (UTC+00:00)</span></div><h3>Alpha vs Gamma</h3><div class="pick-grid" role="group" aria-label="1X2 selections for Alpha vs Gamma"><button type="button" class="pick-btn" data-fixture-id="SYN-UP-U1" data-outcome="H" aria-pressed="false" aria-label="Alpha win, model probability 37.50%, synthetic quote 2.00"><span class="pick-top"><span class="code">H</span> <span class="pick-name">Alpha</span></span><span class="pick-quote mono" id="evidence-fixtures-SYN-UP-U1-quotes-H">2.00</span><span class="pick-prob mono" id="evidence-fixtures-SYN-UP-U1-probs-H">Model 37.50%</span></button><button type="button" class="pick-btn" data-fixture-id="SYN-UP-U1" data-outcome="D" aria-pressed="false" aria-label="Draw, model probability 25.00%, synthetic quote 3.40"><span class="pick-top"><span class="code">D</span> <span class="pick-name">Draw</span></span><span class="pick-quote mono" id="evidence-fixtures-SYN-UP-U1-quotes-D">3.40</span><span class="pick-prob mono" id="evidence-fixtures-SYN-UP-U1-probs-D">Model 25.00%</span></button><button type="button" class="pick-btn" data-fixture-id="SYN-UP-U1" data-outcome="A" aria-pressed="false" aria-label="Gamma win, model probability 37.50%, synthetic quote 3.20"><span class="pick-top"><span class="code">A</span> <span class="pick-name">Gamma</span></span><span class="pick-quote mono" id="evidence-fixtures-SYN-UP-U1-quotes-A">3.20</span><span class="pick-prob mono" id="evidence-fixtures-SYN-UP-U1-probs-A">Model 37.50%</span></button></div><p class="fixture-foot muted">Prediction <span class="mono" id="evidence-fixtures-SYN-UP-U1-prediction_id">c3a02b974b4a</span> &middot; Schedule rev <span class="mono" id="evidence-fixtures-SYN-UP-U1-schedule_revision">1</span> &middot; History <span class="mono" id="evidence-fixtures-SYN-UP-U1-history_size">5 fixtures</span> &middot; Synthetic sample quotes shown above model probabilities</p></article>
+<article class="card fixture-card" id="evidence-fixtures-SYN-UP-U2" data-fixture-card="SYN-UP-U2"><div class="fixture-head"><div><span class="mono fixture-id">SYN-UP-U2</span> <span class="tag">1X2</span></div><span class="fixture-kickoff">Sun 07 Sep 2025, 09:30 (UTC+00:00)</span></div><h3>Beta vs Delta</h3><div class="pick-grid" role="group" aria-label="1X2 selections for Beta vs Delta"><button type="button" class="pick-btn" data-fixture-id="SYN-UP-U2" data-outcome="H" aria-pressed="false" aria-label="Beta win, model probability 37.50%, synthetic quote 4.10"><span class="pick-top"><span class="code">H</span> <span class="pick-name">Beta</span></span><span class="pick-quote mono" id="evidence-fixtures-SYN-UP-U2-quotes-H">4.10</span><span class="pick-prob mono" id="evidence-fixtures-SYN-UP-U2-probs-H">Model 37.50%</span></button><button type="button" class="pick-btn" data-fixture-id="SYN-UP-U2" data-outcome="D" aria-pressed="false" aria-label="Draw, model probability 25.00%, synthetic quote 3.30"><span class="pick-top"><span class="code">D</span> <span class="pick-name">Draw</span></span><span class="pick-quote mono" id="evidence-fixtures-SYN-UP-U2-quotes-D">3.30</span><span class="pick-prob mono" id="evidence-fixtures-SYN-UP-U2-probs-D">Model 25.00%</span></button><button type="button" class="pick-btn" data-fixture-id="SYN-UP-U2" data-outcome="A" aria-pressed="false" aria-label="Delta win, model probability 37.50%, synthetic quote 1.50"><span class="pick-top"><span class="code">A</span> <span class="pick-name">Delta</span></span><span class="pick-quote mono" id="evidence-fixtures-SYN-UP-U2-quotes-A">1.50</span><span class="pick-prob mono" id="evidence-fixtures-SYN-UP-U2-probs-A">Model 37.50%</span></button></div><p class="fixture-foot muted">Prediction <span class="mono" id="evidence-fixtures-SYN-UP-U2-prediction_id">60677a9ab5a5</span> &middot; Schedule rev <span class="mono" id="evidence-fixtures-SYN-UP-U2-schedule_revision">1</span> &middot; History <span class="mono" id="evidence-fixtures-SYN-UP-U2-history_size">5 fixtures</span> &middot; Synthetic sample quotes shown above model probabilities</p></article>
+      </section>
+
+      <aside class="card slip-panel" aria-labelledby="slip-heading">
+        <div class="slip-head">
+          <h2 id="slip-heading">Draft slip</h2>
+          <div class="slip-badges">
+            <span class="pill" id="slip-type-label">Empty</span>
+            <span class="count-badge" id="slip-count" aria-label="Selected leg count">0</span>
+          </div>
+        </div>
+        <p class="status-line" id="slip-status" aria-live="polite">Tap any 1X2 outcome to start a synthetic slip.</p>
+
+        <div class="drift-banner" id="quote-drift-banner" hidden>
+          <strong>Draft quote changed since review</strong>
+          <div id="quote-drift-details"></div>
+          <button type="button" class="btn-ack" id="ack-drift-btn">Acknowledge quote change</button>
+        </div>
+
+        <div id="slip-legs-container">
+          <div class="slip-empty">No selections yet. Pick one fixture for a single or two fixtures for an accumulator.</div>
+        </div>
+
+        <div class="review-box" id="slip-review" hidden>
+          <div class="review-row">
+            <span class="review-label">Combined synthetic decimal quote</span>
+            <span class="review-value mono" id="combined-quote">Unavailable</span>
+          </div>
+          <p class="review-note" id="quote-note">Product of synthetic sample decimal quotes, not a model probability.</p>
+          <div class="review-row">
+            <span class="review-label">Combined win probability</span>
+            <span class="review-value" id="joint-prob">Not estimable</span>
+          </div>
+          <p class="review-note" id="joint-prob-note">Unknown without a dependence model. Fixtures are not assumed independent.</p>
+
+          <div class="slip-actions">
+            <button type="button" class="btn-clear" id="simulate-drift-btn">Simulate draft quote change</button>
+            <button type="button" class="btn-clear" id="clear-slip-btn">Clear slip</button>
+          </div>
+
+          <div id="freeze-cmd-wrap">
+            <p class="review-note" id="freeze-cmd-note">Static HTML is read-only and does not write to SQLite. Run offline to freeze this reviewed draft:</p>
+            <pre class="cmd" id="freeze-cmd-box"></pre>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <section class="card assistant" style="margin-top:1rem;" aria-labelledby="ask-heading">
+      <h2 id="ask-heading">Ask this report <span class="tag">read-only</span></h2>
+      <p class="muted assistant-intro">Answers come only from the frozen fixture forecasts, synthetic sample quotes, snapshot provenance and any embedded slip replay above. When evidence is absent, the assistant abstains instead of guessing.</p>
+      <form class="ask-form" id="ask-form" autocomplete="off">
+        <label class="visually-hidden" for="ask-input">Your question about this slip report</label>
+        <input id="ask-input" name="question" type="text" placeholder="e.g. what are the frozen probabilities?" maxlength="200">
+        <button type="submit">Ask</button>
+      </form>
+      <div class="chips" id="ask-chips">
+        <button type="button" class="chip" data-question="What are the frozen probabilities?">What are the frozen probabilities?</button>
+        <button type="button" class="chip" data-question="What are the synthetic quotes?">What are the synthetic quotes?</button>
+        <button type="button" class="chip" data-question="What is the cutoff and snapshot hash?">What is the cutoff and snapshot hash?</button>
+        <button type="button" class="chip" data-question="Which fixtures are in this report?">Which fixtures are in this report?</button>
+      </div>
+      <div class="answer" id="ask-answer" role="status" aria-live="polite" hidden>
+        <p class="answer-text" id="ask-text"></p>
+        <p class="answer-cites" id="ask-cites" hidden></p>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:1rem;" aria-labelledby="provenance-heading">
+      <h2 id="provenance-heading">Forecast and quote provenance</h2>
+      <dl class="meta">
+        <div id="evidence-run-mode"><dt>Mode</dt><dd><span class="pill">synthetic</span></dd></div>
+        <div id="evidence-run-as_of"><dt>Cutoff (UTC)</dt><dd class="mono">2025-09-01 05:00:00+00:00</dd></div>
+        <div><dt>Run recorded at (UTC)</dt><dd class="mono">2026-12-16 02:03:56.009532+00:00</dd></div>
+        <div id="evidence-run-snapshot_hash"><dt>Snapshot hash</dt><dd class="mono">0b91a65db898749a5e630fa03a2ec9a0eb62caf75c9e405d9f7a3cbaf84f6e6c</dd></div>
+        <div id="evidence-quote_meta-source"><dt>Quote source</dt><dd class="mono">synthetic-sample (v1, synthetic only)</dd></div>
+        <div><dt>Quote observed (UTC)</dt><dd class="mono">2025-09-01 04:55:00+00:00</dd></div>
+        <div><dt>Market rule</dt><dd>Football 1X2 normal time plus injury time</dd></div>
+      </dl>
+    </section>
+
+    <footer>
+      <p>Generated by <span class="mono">build_slip_demo.py</span> from synthetic sample data. Static artifact with no database, no live odds and no third-party asset. Persistence happens offline in SQLite via <span class="mono">run_slip.py</span>.</p>
+    </footer>
+  </main>
+</div>
+
+<script type="application/json" id="slip-data">
+{
+  "marker": "courtpitch-synthetic-parlay-slip",
+  "generated_at": "2026-12-16T02:03:56+00:00",
+  "run": {
+    "snapshot_hash": "0b91a65db898749a5e630fa03a2ec9a0eb62caf75c9e405d9f7a3cbaf84f6e6c",
+    "mode": "synthetic",
+    "as_of": "2025-09-01T05:00:00+00:00",
+    "frozen_at": "2026-12-16T02:03:56.009532+00:00",
+    "replay": true,
+    "status_note": "Forecast run recorded at 2026-12-16T02:03:56.009532+00:00, after kickoff, so this page is a synthetic replay and not an on-time forecast. Slip timestamps use the simulated scenario clock."
+  },
+  "quote_meta": {
+    "source": "synthetic-sample",
+    "quote_version": "v1",
+    "observed_at": "2025-09-01T04:55:00+00:00",
+    "market_rule": "Football 1X2 normal time plus injury time",
+    "market": "1X2"
+  },
+  "fixtures": [
+    {
+      "fixture_id": "SYN-UP-U1",
+      "kickoff": "2025-09-06T12:00:00+00:00",
+      "home": "Alpha",
+      "away": "Gamma",
+      "prediction_id": "c3a02b974b4aab3a790df07c919f16fafbea5d673c3c1db213172f84cc5cb8dd",
+      "probs": {
+        "A": 0.375,
+        "D": 0.25,
+        "H": 0.375
+      },
+      "history_size": 5,
+      "schedule_revision": 1,
+      "quotes": {
+        "H": {
+          "fixture_id": "SYN-UP-U1",
+          "market": "1X2",
+          "outcome": "H",
+          "decimal_quote": "2.00",
+          "decimal_quote_exact": "2.00",
+          "quote_version": "v1",
+          "source": "synthetic-sample",
+          "observed_at": "2025-09-01T04:55:00+00:00",
+          "market_rule": "Football 1X2 normal time plus injury time",
+          "synthetic": true
+        },
+        "D": {
+          "fixture_id": "SYN-UP-U1",
+          "market": "1X2",
+          "outcome": "D",
+          "decimal_quote": "3.40",
+          "decimal_quote_exact": "3.40",
+          "quote_version": "v1",
+          "source": "synthetic-sample",
+          "observed_at": "2025-09-01T04:55:00+00:00",
+          "market_rule": "Football 1X2 normal time plus injury time",
+          "synthetic": true
+        },
+        "A": {
+          "fixture_id": "SYN-UP-U1",
+          "market": "1X2",
+          "outcome": "A",
+          "decimal_quote": "3.20",
+          "decimal_quote_exact": "3.20",
+          "quote_version": "v1",
+          "source": "synthetic-sample",
+          "observed_at": "2025-09-01T04:55:00+00:00",
+          "market_rule": "Football 1X2 normal time plus injury time",
+          "synthetic": true
+        }
+      }
+    },
+    {
+      "fixture_id": "SYN-UP-U2",
+      "kickoff": "2025-09-07T09:30:00+00:00",
+      "home": "Beta",
+      "away": "Delta",
+      "prediction_id": "60677a9ab5a50bda8026372d608295f739dbf563aaf051ff29a8c29666eb8420",
+      "probs": {
+        "A": 0.375,
+        "D": 0.25,
+        "H": 0.375
+      },
+      "history_size": 5,
+      "schedule_revision": 1,
+      "quotes": {
+        "H": {
+          "fixture_id": "SYN-UP-U2",
+          "market": "1X2",
+          "outcome": "H",
+          "decimal_quote": "4.10",
+          "decimal_quote_exact": "4.10",
+          "quote_version": "v1",
+          "source": "synthetic-sample",
+          "observed_at": "2025-09-01T04:55:00+00:00",
+          "market_rule": "Football 1X2 normal time plus injury time",
+          "synthetic": true
+        },
+        "D": {
+          "fixture_id": "SYN-UP-U2",
+          "market": "1X2",
+          "outcome": "D",
+          "decimal_quote": "3.30",
+          "decimal_quote_exact": "3.30",
+          "quote_version": "v1",
+          "source": "synthetic-sample",
+          "observed_at": "2025-09-01T04:55:00+00:00",
+          "market_rule": "Football 1X2 normal time plus injury time",
+          "synthetic": true
+        },
+        "A": {
+          "fixture_id": "SYN-UP-U2",
+          "market": "1X2",
+          "outcome": "A",
+          "decimal_quote": "1.50",
+          "decimal_quote_exact": "1.50",
+          "quote_version": "v1",
+          "source": "synthetic-sample",
+          "observed_at": "2025-09-01T04:55:00+00:00",
+          "market_rule": "Football 1X2 normal time plus injury time",
+          "synthetic": true
+        }
+      }
+    }
+  ],
+  "replay_report": null,
+  "inputs": {
+    "request": {
+      "path": "data/synthetic_upcoming.json",
+      "sha256": "a0b3b47ec23264a59b597ef751017686882606fa1a55d10331819e7c985cee55"
+    },
+    "schedule": {
+      "path": "data/synthetic_schedule.json",
+      "sha256": "c58c8d89935223970d9a06530f75723037511756266a86b1cf9c69b1937b60f6"
+    },
+    "quotes": {
+      "path": "data/synthetic_quotes.json",
+      "sha256": "13b23811246b277329ffb523a66fd302d5b2574e9b2d02a3f63116b9c461d723"
+    }
+  }
+}
+</script>
+<script>
+/* Read-only assistant for the static match and parlay slip report pages.
+ *
+ * Mirrors courtpitch/assistant.py so the page works with no network and no
+ * model call. tests/test_assistant_parity.py runs this file under node and
+ * compares its answers and clickable citation links with the Python module,
+ * so the two cannot drift apart silently.
+ */
+(function (root) {
+  "use strict";
+
+  var ABSTAIN_TEXT =
+    "The report does not answer that. It only holds the frozen probabilities, " +
+    "the snapshot provenance and the history used at the cutoff.";
+
+  var SLIP_ABSTAIN_TEXT =
+    "The report does not answer that. It only holds the frozen fixture " +
+    "probabilities, synthetic quote metadata, snapshot provenance and any " +
+    "embedded slip replay.";
+
+  var OUTCOME_WORDS = [
+    ["home", "H"],
+    ["draw", "D"],
+    ["tie", "D"],
+    ["away", "A"],
+  ];
+
+  var OUTCOME_NAMES = { H: "home win", D: "draw", A: "away win" };
+
+  function citationAnchor(field) {
+    var slug = String(field == null ? "" : field)
+      .replace(/[^A-Za-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return slug ? "evidence-" + slug : "evidence";
+  }
+
+  function normalise(question) {
+    var cleaned = String(question || "").trim().toLowerCase();
+    cleaned = cleaned.replace(/[?!.,]/g, " ");
+    return cleaned.split(/\s+/).filter(Boolean).join(" ");
+  }
+
+  function probWords(prob) {
+    return (prob * 100).toFixed(2) + "%";
+  }
+
+  function outcomeFor(text) {
+    var words = text.split(" ");
+    for (var i = 0; i < OUTCOME_WORDS.length; i += 1) {
+      if (words.indexOf(OUTCOME_WORDS[i][0]) !== -1) return OUTCOME_WORDS[i][1];
+    }
+    return null;
+  }
+
+  function hasAny(text, tokens) {
+    for (var i = 0; i < tokens.length; i += 1) {
+      if (text.indexOf(tokens[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  function asksProbability(t) {
+    return hasAny(t, ["probab", "chance", "odds", "percent", "likelihood", "win"]);
+  }
+  function asksJointProbability(t) {
+    return hasAny(t, [
+      "joint",
+      "combined probability",
+      "combined win",
+      "parlay probability",
+      "accumulator probability",
+    ]);
+  }
+  function asksSlipSettlement(t) {
+    return hasAny(t, [
+      "settle",
+      "void",
+      "correction",
+      "slip status",
+      "slip settlement",
+      "slip id",
+      "frozen slip",
+      "settled quote",
+      "combined quote",
+      "parlay quote",
+      "accumulator quote",
+    ]);
+  }
+  function asksQuotes(t) {
+    return hasAny(t, ["quote", "quotes", "price"]);
+  }
+  function asksHistory(t) {
+    return hasAny(t, ["history", "how many match", "sample size", "prediction id"]);
+  }
+  function asksSchedule(t) {
+    return hasAny(t, ["schedule", "revision", "postpon"]);
+  }
+  function asksProvenance(t) {
+    return hasAny(t, ["cutoff", "snapshot", "hash", "provenance", "frozen", "when"]);
+  }
+  function asksFixture(t) {
+    return hasAny(t, ["fixture", "who play", "who is playing", "which match", "teams"]);
+  }
+  function asksMode(t) {
+    return hasAny(t, ["mode", "synthetic", "replay", "live"]);
+  }
+
+  function result(answer, citations) {
+    var cites = citations.slice();
+    var links = cites.map(function (field) {
+      return { field: field, href: "#" + citationAnchor(field) };
+    });
+    return {
+      answer: answer,
+      citations: cites,
+      citation_links: links,
+      abstain: false,
+    };
+  }
+
+  function abstain(slipMode) {
+    return {
+      answer: slipMode ? SLIP_ABSTAIN_TEXT : ABSTAIN_TEXT,
+      citations: [],
+      citation_links: [],
+      abstain: true,
+    };
+  }
+
+  function labels(data) {
+    var f = (data && data.fixture) || {};
+    var home = String(f.home == null ? "" : f.home);
+    var away = String(f.away == null ? "" : f.away);
+    var id = String(f.fixture_id == null ? "" : f.fixture_id);
+    return { label: home + " vs " + away, id: id, both: home + " vs " + away + " (" + id + ")" };
+  }
+
+  function answerProbability(text, data) {
+    var code = outcomeFor(text);
+    var probs = ((data && data.prediction) || {}).probs || {};
+    if (!code || !(code in probs)) return abstain(false);
+    return result(
+      "The frozen " + OUTCOME_NAMES[code] + " probability for " + labels(data).both + " is " +
+        probWords(Number(probs[code])) + ".",
+      ["prediction.probs." + code]
+    );
+  }
+
+  function answerAllProbabilities(data) {
+    var probs = ((data && data.prediction) || {}).probs || {};
+    var codes = ["H", "D", "A"].filter(function (c) {
+      return c in probs;
+    });
+    if (!codes.length) return abstain(false);
+    var parts = codes.map(function (c) {
+      return OUTCOME_NAMES[c] + " " + probWords(Number(probs[c]));
+    });
+    return result(
+      "Frozen probabilities for " + labels(data).both + ": " + parts.join(", ") + ".",
+      codes.map(function (c) {
+        return "prediction.probs." + c;
+      })
+    );
+  }
+
+  function answerFixture(data) {
+    var l = labels(data);
+    if (!l.label.replace(/^[ vs]+|[ vs]+$/g, "") || !l.id) return abstain(false);
+    var kickoff = String(((data && data.fixture) || {}).kickoff || "");
+    var suffix = kickoff ? " Kickoff is " + kickoff + "." : "";
+    return result(
+      "This report covers " + l.label + ", fixture " + l.id + "." + suffix,
+      ["fixture.home", "fixture.away", "fixture.fixture_id"]
+    );
+  }
+
+  function answerProvenance(data, slipMode) {
+    var run = (data && data.run) || {};
+    var asOf = String(run.as_of == null ? "" : run.as_of);
+    var snap = String(run.snapshot_hash == null ? "" : run.snapshot_hash);
+    if (!asOf || !snap) return abstain(Boolean(slipMode));
+    return result(
+      "The cutoff is " + asOf + " and the snapshot hash is " + snap + ". " +
+        "Only results observed at or before the cutoff entered the probabilities.",
+      ["run.as_of", "run.snapshot_hash"]
+    );
+  }
+
+  function answerHistory(data) {
+    var p = (data && data.prediction) || {};
+    var id = String(p.prediction_id == null ? "" : p.prediction_id);
+    var size = p.history_size;
+    if (size == null || !id) return abstain(false);
+    return result(
+      size + " completed fixtures were used. The prediction ID is " + id + ".",
+      ["prediction.history_size", "prediction.prediction_id"]
+    );
+  }
+
+  function answerSchedule(data) {
+    var s = data && data.schedule;
+    if (!s || typeof s !== "object") return abstain(false);
+    var revision = s.revision;
+    var status = String(s.status == null ? "" : s.status);
+    if (revision == null || !status) return abstain(false);
+    var later = Array.isArray(s.later_revisions) ? s.later_revisions : [];
+    var cites = ["schedule.revision"];
+    var extra = "";
+    if (later.length > 0) {
+      var noun = later.length === 1 ? "revision" : "revisions";
+      extra =
+        " " +
+        later.length +
+        " later schedule " +
+        noun +
+        " arrived after the cutoff and did not alter this prediction.";
+      cites.push("schedule.later_revisions");
+    }
+    return result(
+      "This prediction is linked to schedule revision " + revision + " (status: " + status + ")." + extra,
+      cites
+    );
+  }
+
+  function answerMode(data, slipMode) {
+    var run = (data && data.run) || {};
+    var mode = String(run.mode == null ? "" : run.mode);
+    if (!mode) return abstain(Boolean(slipMode));
+    var label = run.replay
+      ? "a synthetic replay (treat it as a demonstration only)"
+      : "a pre-kickoff run";
+    return result("The stored run mode is " + mode + "; it is " + label + ".", [
+      "run.mode",
+      "run.replay",
+    ]);
+  }
+
+  function itemLabel(item) {
+    var home = String(item.home == null ? "" : item.home);
+    var away = String(item.away == null ? "" : item.away);
+    var fid = String(item.fixture_id == null ? "" : item.fixture_id);
+    return home + " vs " + away + " (" + fid + ")";
+  }
+
+  function matchSlipFixture(text, fixtures) {
+    var words = text.split(" ");
+    for (var i = 0; i < fixtures.length; i += 1) {
+      var item = fixtures[i];
+      var fid = String(item.fixture_id == null ? "" : item.fixture_id).toLowerCase();
+      var home = String(item.home == null ? "" : item.home).toLowerCase();
+      var away = String(item.away == null ? "" : item.away).toLowerCase();
+      if (fid && text.indexOf(fid) !== -1) return item;
+      if (home && words.indexOf(home) !== -1) return item;
+      if (away && words.indexOf(away) !== -1) return item;
+    }
+    return null;
+  }
+
+  function outcomeForFixture(text, fixture) {
+    var direct = outcomeFor(text);
+    if (direct) return direct;
+    var words = text.split(" ");
+    if (words.indexOf("win") === -1) return null;
+    var home = String(fixture.home == null ? "" : fixture.home).toLowerCase();
+    var away = String(fixture.away == null ? "" : fixture.away).toLowerCase();
+    var homeHit = Boolean(home) && words.indexOf(home) !== -1;
+    var awayHit = Boolean(away) && words.indexOf(away) !== -1;
+    if (homeHit && !awayHit) return "H";
+    if (awayHit && !homeHit) return "A";
+    return null;
+  }
+
+  function answerSlipJointProbability(data) {
+    var replay = data && data.replay_report;
+    if (!replay || typeof replay !== "object") return abstain(true);
+    var slip = replay.slip;
+    if (!slip || typeof slip !== "object") return abstain(true);
+    var status = String(slip.joint_probability_status == null ? "" : slip.joint_probability_status);
+    if (!status) return abstain(true);
+    if (status === "single_marginal" && slip.joint_probability != null) {
+      return result(
+        "Single-leg marginal win probability for the frozen slip is " +
+          probWords(Number(slip.joint_probability)) +
+          ".",
+        ["replay_report.slip.joint_probability_status"]
+      );
+    }
+    var bounds = slip.joint_probability_bounds;
+    var boundsNote = "";
+    if (Array.isArray(bounds) && bounds.length === 2) {
+      boundsNote =
+        " Model-free Frechet bounds are " +
+        probWords(Number(bounds[0])) +
+        " to " +
+        probWords(Number(bounds[1])) +
+        ".";
+    }
+    return result(
+      "Combined win probability is not estimable without a dependence model; " +
+        "marginal probabilities are not multiplied." +
+        boundsNote,
+      ["replay_report.slip.joint_probability_status"]
+    );
+  }
+
+  function answerSlipSettlement(text, data) {
+    var replay = data && data.replay_report;
+    if (!replay || typeof replay !== "object") return abstain(true);
+    var slip = replay.slip;
+    var cur = replay.current_settlement;
+    if (!slip || typeof slip !== "object" || !cur || typeof cur !== "object") {
+      return abstain(true);
+    }
+    var slipId = String(slip.slip_id == null ? "" : slip.slip_id);
+    var status = String(cur.status == null ? "" : cur.status);
+    if (!slipId || !status) return abstain(true);
+
+    if (text.indexOf("void") !== -1) {
+      var legs = Array.isArray(cur.legs) ? cur.legs : [];
+      var voidLegs = legs.filter(function (leg) {
+        return leg && typeof leg === "object" && leg.status === "void";
+      });
+      if (!voidLegs.length) {
+        return result(
+          "No leg is void in the current settlement (status: " + status + ").",
+          ["replay_report.current_settlement.status"]
+        );
+      }
+      var notes = [];
+      var cites = ["replay_report.current_settlement.status"];
+      voidLegs.forEach(function (leg) {
+        var fid = String(leg.fixture_id == null ? "" : leg.fixture_id);
+        var reason = String(leg.void_reason || "voided under market rule");
+        notes.push(fid + ": " + reason);
+        if (fid) cites.push("replay_report.legs." + fid);
+      });
+      var settledVoidQ = String(cur.settled_quote_display || "not shown");
+      return result(
+        "Void leg record (" + status + ", settled quote " + settledVoidQ + "): " + notes.join("; ") + ".",
+        cites
+      );
+    }
+
+    var origQ = String(slip.combined_quote_display || "not shown");
+    var settledQ = String(cur.settled_quote_display || "not shown");
+    var history = Array.isArray(replay.settlement_history) ? replay.settlement_history : [];
+    var revCount = history.length;
+    return result(
+      "Frozen slip " +
+        slipId +
+        " is " +
+        status +
+        " (original combined quote " +
+        origQ +
+        ", settled quote " +
+        settledQ +
+        ", " +
+        revCount +
+        " settlement revisions recorded).",
+      [
+        "replay_report.slip.slip_id",
+        "replay_report.current_settlement.status",
+        "replay_report.slip.combined_quote_display",
+        "replay_report.current_settlement.settled_quote_display",
+      ]
+    );
+  }
+
+  function answerSlipQuotes(text, data, fixtures) {
+    var target = matchSlipFixture(text, fixtures);
+    var selected = target ? [target] : fixtures.slice();
+    if (!selected.length) return abstain(true);
+    var segments = [];
+    var cites = [];
+    selected.forEach(function (item) {
+      var fid = String(item.fixture_id == null ? "" : item.fixture_id);
+      var quotes = item.quotes;
+      if (!fid || !quotes || typeof quotes !== "object") return;
+      var qParts = [];
+      ["H", "D", "A"].forEach(function (code) {
+        if (code in quotes) {
+          var qObj = quotes[code];
+          var val =
+            qObj && typeof qObj === "object" && qObj.decimal_quote != null
+              ? String(qObj.decimal_quote)
+              : "missing quote";
+          qParts.push(OUTCOME_NAMES[code] + " " + val);
+          cites.push("fixtures." + fid + ".quotes." + code);
+        }
+      });
+      if (qParts.length) {
+        segments.push(itemLabel(item) + ": " + qParts.join(", "));
+      }
+    });
+    if (!segments.length) return abstain(true);
+    var meta = (data && data.quote_meta) || {};
+    var source = meta && typeof meta === "object" ? String(meta.source || "") : "";
+    var sourceNote = source ? " Source: " + source + "." : "";
+    if (source) cites.push("quote_meta.source");
+    return result("Synthetic sample decimal quotes: " + segments.join("; ") + "." + sourceNote, cites);
+  }
+
+  function answerSlipProbabilities(text, fixtures) {
+    var target = matchSlipFixture(text, fixtures);
+    if (target) {
+      var fid = String(target.fixture_id == null ? "" : target.fixture_id);
+      var probs = target.probs;
+      if (!fid || !probs || typeof probs !== "object") return abstain(true);
+      var code = outcomeForFixture(text, target);
+      if (code) {
+        if (!(code in probs)) return abstain(true);
+        return result(
+          "The frozen " +
+            OUTCOME_NAMES[code] +
+            " probability for " +
+            itemLabel(target) +
+            " is " +
+            probWords(Number(probs[code])) +
+            ".",
+          ["fixtures." + fid + ".probs." + code]
+        );
+      }
+      var codes = ["H", "D", "A"].filter(function (c) {
+        return c in probs;
+      });
+      if (!codes.length) return abstain(true);
+      var parts = codes.map(function (c) {
+        return OUTCOME_NAMES[c] + " " + probWords(Number(probs[c]));
+      });
+      return result(
+        "Frozen probabilities for " + itemLabel(target) + ": " + parts.join(", ") + ".",
+        codes.map(function (c) {
+          return "fixtures." + fid + ".probs." + c;
+        })
+      );
+    }
+
+    var allCode = outcomeFor(text);
+    var segments = [];
+    var cites = [];
+    fixtures.forEach(function (item) {
+      var itemFid = String(item.fixture_id == null ? "" : item.fixture_id);
+      var itemProbs = item.probs;
+      if (!itemFid || !itemProbs || typeof itemProbs !== "object") return;
+      if (allCode) {
+        if (allCode in itemProbs) {
+          segments.push(
+            itemLabel(item) + " " + OUTCOME_NAMES[allCode] + " " + probWords(Number(itemProbs[allCode]))
+          );
+          cites.push("fixtures." + itemFid + ".probs." + allCode);
+        }
+      } else {
+        var pCodes = ["H", "D", "A"].filter(function (c) {
+          return c in itemProbs;
+        });
+        if (pCodes.length) {
+          var pParts = pCodes.map(function (c) {
+            return OUTCOME_NAMES[c] + " " + probWords(Number(itemProbs[c]));
+          });
+          segments.push(itemLabel(item) + ": " + pParts.join(", "));
+          pCodes.forEach(function (c) {
+            cites.push("fixtures." + itemFid + ".probs." + c);
+          });
+        }
+      }
+    });
+    if (!segments.length) return abstain(true);
+    return result("Frozen probabilities: " + segments.join("; ") + ".", cites);
+  }
+
+  function answerSlipHistory(text, fixtures) {
+    var target = matchSlipFixture(text, fixtures);
+    var selected = target ? [target] : fixtures.slice();
+    var segments = [];
+    var cites = [];
+    selected.forEach(function (item) {
+      var fid = String(item.fixture_id == null ? "" : item.fixture_id);
+      var size = item.history_size;
+      var pid = String(item.prediction_id == null ? "" : item.prediction_id);
+      if (!fid || size == null || !pid) return;
+      segments.push(itemLabel(item) + ": " + size + " completed fixtures (prediction " + pid + ")");
+      cites.push("fixtures." + fid + ".history_size");
+      cites.push("fixtures." + fid + ".prediction_id");
+    });
+    if (!segments.length) return abstain(true);
+    return result("History used at the cutoff: " + segments.join("; ") + ".", cites);
+  }
+
+  function answerSlipSchedule(text, fixtures) {
+    var target = matchSlipFixture(text, fixtures);
+    var selected = target ? [target] : fixtures.slice();
+    var segments = [];
+    var cites = [];
+    selected.forEach(function (item) {
+      var fid = String(item.fixture_id == null ? "" : item.fixture_id);
+      var rev = item.schedule_revision;
+      if (!fid || rev == null) return;
+      segments.push(itemLabel(item) + ": schedule revision " + rev);
+      cites.push("fixtures." + fid + ".schedule_revision");
+    });
+    if (!segments.length) return abstain(true);
+    return result("Linked schedule revisions: " + segments.join("; ") + ".", cites);
+  }
+
+  function answerSlipFixtures(fixtures) {
+    var segments = [];
+    var cites = [];
+    fixtures.forEach(function (item) {
+      var fid = String(item.fixture_id == null ? "" : item.fixture_id);
+      var home = String(item.home == null ? "" : item.home);
+      var away = String(item.away == null ? "" : item.away);
+      if (!fid || !home || !away) return;
+      var kickoff = String(item.kickoff == null ? "" : item.kickoff);
+      var suffix = kickoff ? " (kickoff " + kickoff + ")" : "";
+      segments.push(home + " vs " + away + " [" + fid + "]" + suffix);
+      cites.push("fixtures." + fid);
+    });
+    if (!segments.length) return abstain(true);
+    return result("This slip report covers: " + segments.join("; ") + ".", cites);
+  }
+
+  function answerSlipReport(text, data) {
+    var raw = (data && data.fixtures) || [];
+    var fixtures = raw.filter(function (f) {
+      return f && typeof f === "object";
+    });
+    if (!fixtures.length) return abstain(true);
+
+    if (text.indexOf("who will win") !== -1) {
+      var known = false;
+      for (var i = 0; i < fixtures.length; i += 1) {
+        var h = String(fixtures[i].home == null ? "" : fixtures[i].home).toLowerCase();
+        var a = String(fixtures[i].away == null ? "" : fixtures[i].away).toLowerCase();
+        if ((h && text.indexOf(h) !== -1) || (a && text.indexOf(a) !== -1)) {
+          known = true;
+          break;
+        }
+      }
+      if (!known) return abstain(true);
+    }
+
+    if (asksJointProbability(text)) return answerSlipJointProbability(data);
+    if (asksSlipSettlement(text)) return answerSlipSettlement(text, data);
+    if (asksQuotes(text)) return answerSlipQuotes(text, data, fixtures);
+    if (asksProbability(text)) return answerSlipProbabilities(text, fixtures);
+    if (asksHistory(text)) return answerSlipHistory(text, fixtures);
+    if (asksSchedule(text)) return answerSlipSchedule(text, fixtures);
+    if (asksMode(text)) return answerMode(data, true);
+    if (asksProvenance(text)) return answerProvenance(data, true);
+    if (asksFixture(text)) return answerSlipFixtures(fixtures);
+    return abstain(true);
+  }
+
+  function answer(question, data) {
+    var isSlip = Boolean(data && Array.isArray(data.fixtures));
+    var text = normalise(question);
+    if (!text) return abstain(isSlip);
+
+    if (isSlip) return answerSlipReport(text, data);
+
+    var f = (data && data.fixture) || {};
+    var home = String(f.home == null ? "" : f.home).toLowerCase();
+    var away = String(f.away == null ? "" : f.away).toLowerCase();
+    if (text.indexOf("who will win") !== -1 && text.indexOf(home) === -1 && text.indexOf(away) === -1) {
+      return abstain(false);
+    }
+
+    if (asksProbability(text)) {
+      return outcomeFor(text) ? answerProbability(text, data) : answerAllProbabilities(data);
+    }
+    if (asksHistory(text)) return answerHistory(data);
+    if (asksSchedule(text)) return answerSchedule(data);
+    if (asksMode(text)) return answerMode(data, false);
+    if (asksProvenance(text)) return answerProvenance(data, false);
+    if (asksFixture(text)) return answerFixture(data);
+    return abstain(false);
+  }
+
+  function suggestedQuestions(data) {
+    if (data && Array.isArray(data.fixtures)) {
+      var fourth =
+        data.replay_report && typeof data.replay_report === "object"
+          ? "What is the slip settlement status?"
+          : "Which fixtures are in this report?";
+      return [
+        "What are the frozen probabilities?",
+        "What are the synthetic quotes?",
+        "What is the cutoff and snapshot hash?",
+        fourth,
+      ];
+    }
+    return [
+      "What are the frozen probabilities?",
+      "What is the cutoff and snapshot hash?",
+      "Which fixture is this?",
+      "How many matches are in the history?",
+    ];
+  }
+
+  function renderCitations(container, res) {
+    if (!container) return;
+    while (container.firstChild) container.removeChild(container.firstChild);
+    var links = (res && Array.isArray(res.citation_links) && res.citation_links) || [];
+    if (!links.length) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    var prefix = container.ownerDocument.createElement("span");
+    prefix.className = "cite-label";
+    prefix.textContent = "Sources: ";
+    container.appendChild(prefix);
+
+    links.forEach(function (item, idx) {
+      if (idx > 0) {
+        container.appendChild(container.ownerDocument.createTextNode(", "));
+      }
+      var anchor = container.ownerDocument.createElement("a");
+      anchor.className = "cite-link";
+      anchor.href = item.href;
+      var code = container.ownerDocument.createElement("code");
+      code.textContent = item.field;
+      anchor.appendChild(code);
+      anchor.addEventListener("click", function () {
+        var targetId = String(item.href || "").replace(/^#/, "");
+        var targetEl = targetId ? container.ownerDocument.getElementById(targetId) : null;
+        if (targetEl) {
+          if (!targetEl.hasAttribute("tabindex")) {
+            targetEl.setAttribute("tabindex", "-1");
+          }
+          setTimeout(function () {
+            try {
+              targetEl.focus({ preventScroll: true });
+            } catch (_err) {
+              targetEl.focus();
+            }
+          }, 0);
+        }
+      });
+      container.appendChild(anchor);
+    });
+  }
+
+  function mount(options) {
+    var doc = (options && options.document) || (typeof document !== "undefined" ? document : null);
+    if (!doc) return;
+    var dataNode = doc.getElementById((options && options.dataScriptId) || "report-data");
+    var form = doc.getElementById((options && options.formId) || "ask-form");
+    var input = doc.getElementById((options && options.inputId) || "ask-input");
+    var out = doc.getElementById((options && options.outputId) || "ask-answer");
+    var textNode = doc.getElementById((options && options.answerId) || "ask-text");
+    var citesNode = doc.getElementById((options && options.citationsId) || "ask-cites");
+    if (!dataNode || !form || !input || !out || !textNode || !citesNode) return;
+
+    var data = JSON.parse(dataNode.textContent);
+    function run(q) {
+      var res = answer(q, data);
+      out.hidden = false;
+      out.dataset.abstain = res.abstain ? "true" : "false";
+      if (out.classList) {
+        out.classList.toggle("abstain", Boolean(res.abstain));
+      }
+      textNode.textContent = res.answer;
+      renderCitations(citesNode, res);
+    }
+
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      run(input.value);
+    });
+
+    var chips = doc.querySelectorAll((options && options.chipSelector) || ".chip, [data-question]");
+    Array.prototype.forEach.call(chips, function (btn) {
+      btn.addEventListener("click", function () {
+        var q = btn.getAttribute("data-question") || btn.textContent || "";
+        input.value = q;
+        run(q);
+      });
+    });
+  }
+
+  var api = {
+    answer: answer,
+    abstainText: ABSTAIN_TEXT,
+    slipAbstainText: SLIP_ABSTAIN_TEXT,
+    citationAnchor: citationAnchor,
+    suggestedQuestions: suggestedQuestions,
+    renderCitations: renderCitations,
+    mount: mount,
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  } else {
+    root.CourtPitchAssistant = api;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this);
+</script>
+<script>
+(function () {
+  "use strict";
+
+  function parseExactDecimal(text) {
+    if (text === null || text === undefined) return null;
+    const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(String(text).trim());
+    if (!match) return null;
+    const whole = match[2] || "";
+    const frac = match[3] || "";
+    if (whole === "" && frac === "") return null;
+    const sign = match[1] === "-" ? -1n : 1n;
+    return { units: sign * BigInt((whole || "0") + frac), scale: BigInt(frac.length) };
+  }
+
+  function computeCombinedQuote(selectedLegs) {
+    if (selectedLegs.length === 0) return { value: null, missing: [] };
+    const missing = [];
+    let units = 1n;
+    let scale = 0n;
+    for (const leg of selectedLegs) {
+      const quote = leg.quote || null;
+      const exact =
+        quote && quote.decimal_quote_exact !== undefined && quote.decimal_quote_exact !== null
+          ? quote.decimal_quote_exact
+          : (quote ? quote.decimal_quote : null);
+      const parsed = parseExactDecimal(exact);
+      if (parsed === null) {
+        missing.push(leg.fixture_id);
+      } else {
+        units *= parsed.units;
+        scale += parsed.scale;
+      }
+    }
+    if (missing.length > 0) return { value: null, missing };
+    // Multiply the exact stored quotes, then round half up once to 2 decimals.
+    const divisor = 10n ** scale;
+    const cents = (units * 200n + divisor) / (2n * divisor);
+    const whole = cents / 100n;
+    const rem = cents % 100n;
+    return { value: whole.toString() + "." + rem.toString().padStart(2, "0"), missing: [] };
+  }
+
+  // Node harnesses require this script directly to test the shipped arithmetic.
+  if (typeof module === "object" && module && module.exports) {
+    module.exports = { computeCombinedQuote: computeCombinedQuote };
+    return;
+  }
+
+  const dataEl = document.getElementById("slip-data");
+  if (!dataEl) return;
+  const payload = JSON.parse(dataEl.textContent);
+  const fixturesById = new Map(payload.fixtures.map((item) => [item.fixture_id, item]));
+  const legs = [];
+  let pendingDrift = [];
+  let driftedActive = false;
+
+  const statusEl = document.getElementById("slip-status");
+  const countEl = document.getElementById("slip-count");
+  const typeEl = document.getElementById("slip-type-label");
+  const containerEl = document.getElementById("slip-legs-container");
+  const reviewEl = document.getElementById("slip-review");
+  const combinedQuoteEl = document.getElementById("combined-quote");
+  const quoteNoteEl = document.getElementById("quote-note");
+  const jointProbEl = document.getElementById("joint-prob");
+  const jointProbNoteEl = document.getElementById("joint-prob-note");
+  const clearBtn = document.getElementById("clear-slip-btn");
+  const driftBtn = document.getElementById("simulate-drift-btn");
+  const driftBanner = document.getElementById("quote-drift-banner");
+  const driftDetails = document.getElementById("quote-drift-details");
+  const ackDriftBtn = document.getElementById("ack-drift-btn");
+  const freezeCmdNote = document.getElementById("freeze-cmd-note");
+  const freezeCmdBox = document.getElementById("freeze-cmd-box");
+
+  function pickLabel(fixture, outcome) {
+    if (outcome === "H") return fixture.home + " win";
+    if (outcome === "D") return "Draw";
+    return fixture.away + " win";
+  }
+
+  function formatPct(value) {
+    return (value * 100).toFixed(2) + "%";
+  }
+
+  function updateButtons() {
+    const selectedMap = new Map(legs.map((leg) => [leg.fixture_id, leg.outcome]));
+    document.querySelectorAll(".pick-btn").forEach((btn) => {
+      const fid = btn.getAttribute("data-fixture-id");
+      const out = btn.getAttribute("data-outcome");
+      const pressed = selectedMap.get(fid) === out;
+      btn.setAttribute("aria-pressed", pressed ? "true" : "false");
+      const fixture = fixturesById.get(fid);
+      if (fixture && fixture.quotes && fixture.quotes[out]) {
+        const qEl = btn.querySelector(".pick-quote");
+        if (qEl) {
+          qEl.textContent = fixture.quotes[out].decimal_quote || "No quote";
+        }
+      }
+    });
+  }
+
+  function renderSlip() {
+    updateButtons();
+    const count = legs.length;
+    countEl.textContent = String(count);
+
+    if (pendingDrift.length > 0 && count > 0) {
+      driftBanner.hidden = false;
+      driftDetails.textContent = pendingDrift
+        .map((c) => c.fixture_id + " (" + c.outcome + "): " + c.oldQuote + " -> " + c.newQuote)
+        .join("; ");
+    } else {
+      driftBanner.hidden = true;
+      driftDetails.textContent = "";
+    }
+
+    if (count === 0) {
+      typeEl.textContent = "Empty";
+      containerEl.innerHTML =
+        '<div class="slip-empty">No selections yet. Pick one fixture for a single or two fixtures for an accumulator.</div>';
+      reviewEl.hidden = true;
+      return;
+    }
+
+    typeEl.textContent = count === 1 ? "Single" : "Accumulator";
+    const list = document.createElement("ul");
+    list.className = "leg-list";
+
+    for (const leg of legs) {
+      const li = document.createElement("li");
+      li.className = "leg-item";
+      li.setAttribute("data-slip-fixture", leg.fixture_id);
+
+      const top = document.createElement("div");
+      top.className = "leg-top";
+
+      const info = document.createElement("div");
+      const matchEl = document.createElement("div");
+      matchEl.className = "leg-match";
+      matchEl.textContent = leg.home + " vs " + leg.away + " (" + leg.pick_label + ")";
+      const metaEl = document.createElement("div");
+      metaEl.className = "leg-meta mono";
+      metaEl.textContent = leg.fixture_id + " | 1X2 | " + leg.kickoff.replace("T", " ");
+      info.appendChild(matchEl);
+      info.appendChild(metaEl);
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "btn-remove";
+      removeBtn.textContent = "Remove";
+      removeBtn.setAttribute("data-remove-fixture", leg.fixture_id);
+      removeBtn.setAttribute("aria-label", "Remove " + leg.home + " vs " + leg.away);
+      removeBtn.addEventListener("click", function () {
+        removeLeg(leg.fixture_id);
+      });
+
+      top.appendChild(info);
+      top.appendChild(removeBtn);
+
+      const metrics = document.createElement("div");
+      metrics.className = "leg-metrics";
+
+      const probCol = document.createElement("div");
+      const probLabel = document.createElement("span");
+      probLabel.className = "metric-label";
+      probLabel.textContent = "Forecast probability";
+      const probVal = document.createElement("span");
+      probVal.className = "metric-val mono";
+      probVal.textContent = formatPct(leg.model_probability);
+      probCol.appendChild(probLabel);
+      probCol.appendChild(probVal);
+
+      const quoteCol = document.createElement("div");
+      const quoteLabel = document.createElement("span");
+      quoteLabel.className = "metric-label";
+      quoteLabel.textContent = "Synthetic decimal quote";
+      const quoteVal = document.createElement("span");
+      quoteVal.className = "metric-val mono";
+      quoteVal.textContent =
+        leg.quote && leg.quote.decimal_quote ? leg.quote.decimal_quote + " (synthetic)" : "Missing quote";
+      quoteCol.appendChild(quoteLabel);
+      quoteCol.appendChild(quoteVal);
+
+      metrics.appendChild(probCol);
+      metrics.appendChild(quoteCol);
+
+      li.appendChild(top);
+      li.appendChild(metrics);
+      list.appendChild(li);
+    }
+
+    containerEl.innerHTML = "";
+    containerEl.appendChild(list);
+
+    const quoteSummary = computeCombinedQuote(legs);
+    if (quoteSummary.value !== null) {
+      combinedQuoteEl.textContent = quoteSummary.value;
+      quoteNoteEl.textContent =
+        "Product of synthetic sample decimal quotes, not a model probability.";
+    } else {
+      combinedQuoteEl.textContent = "Not shown";
+      quoteNoteEl.textContent =
+        "Combined quote omitted because a quote is missing for: " +
+        quoteSummary.missing.join(", ") +
+        ".";
+    }
+
+    if (count === 1) {
+      jointProbEl.textContent = formatPct(legs[0].model_probability);
+      jointProbNoteEl.textContent =
+        "Single-leg model probability from the frozen forecast.";
+    } else {
+      const probs = legs.map((leg) => leg.model_probability);
+      const sumP = probs.reduce((acc, p) => acc + p, 0);
+      const lower = Math.max(0, sumP - (count - 1));
+      const upper = Math.min(...probs);
+      jointProbEl.textContent = "Not estimable";
+      jointProbNoteEl.textContent =
+        "Unknown without a dependence model (Frechet bounds: " +
+        formatPct(lower) +
+        " to " +
+        formatPct(upper) +
+        "). Fixtures are not assumed independent.";
+    }
+
+    if (pendingDrift.length > 0) {
+      freezeCmdNote.textContent =
+        "Review invalidated by draft quote change. Acknowledge the change above before freezing offline.";
+      freezeCmdBox.textContent = "Freeze blocked until quote change is acknowledged.";
+    } else {
+      const pickFlags = legs.map((l) => "--pick " + l.fixture_id + "=" + l.outcome).join(" ");
+      freezeCmdNote.textContent =
+        "Static HTML is read-only and does not write to SQLite. Run offline to freeze this reviewed draft:";
+      freezeCmdBox.textContent =
+        "python3 run_slip.py freeze --db /tmp/slips.sqlite " + pickFlags + " --json";
+    }
+
+    reviewEl.hidden = false;
+  }
+
+  function selectOutcome(fixtureId, outcome) {
+    const fixture = fixturesById.get(fixtureId);
+    if (!fixture) return;
+    const nextLeg = {
+      fixture_id: fixture.fixture_id,
+      home: fixture.home,
+      away: fixture.away,
+      kickoff: fixture.kickoff,
+      market: "1X2",
+      outcome: outcome,
+      pick_label: pickLabel(fixture, outcome),
+      prediction_id: fixture.prediction_id,
+      model_probability: fixture.probs[outcome],
+      quote: fixture.quotes ? fixture.quotes[outcome] : null,
+    };
+
+    const existingIndex = legs.findIndex((item) => item.fixture_id === fixtureId);
+    if (existingIndex !== -1) {
+      if (legs[existingIndex].outcome === outcome) {
+        statusEl.textContent =
+          nextLeg.pick_label + " is already on the slip (no duplicate added).";
+        renderSlip();
+        return;
+      }
+      legs[existingIndex] = nextLeg;
+      pendingDrift = [];
+      statusEl.textContent =
+        "Replaced selection for " + fixture.home + " vs " + fixture.away + " with " + nextLeg.pick_label + ".";
+      renderSlip();
+      return;
+    }
+
+    legs.push(nextLeg);
+    pendingDrift = [];
+    statusEl.textContent = "Added " + nextLeg.pick_label + " (" + fixture.fixture_id + ") to the slip.";
+    renderSlip();
+  }
+
+  function removeLeg(fixtureId) {
+    const idx = legs.findIndex((item) => item.fixture_id === fixtureId);
+    if (idx === -1) return;
+    const removed = legs.splice(idx, 1)[0];
+    pendingDrift = pendingDrift.filter((c) => c.fixture_id !== fixtureId);
+    statusEl.textContent = "Removed " + removed.home + " vs " + removed.away + " from the slip.";
+    renderSlip();
+  }
+
+  document.querySelectorAll(".pick-btn").forEach((btn) => {
+    btn.addEventListener("click", function () {
+      selectOutcome(
+        btn.getAttribute("data-fixture-id"),
+        btn.getAttribute("data-outcome")
+      );
+    });
+  });
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", function () {
+      legs.length = 0;
+      pendingDrift = [];
+      statusEl.textContent = "Cleared all selections from the slip.";
+      renderSlip();
+    });
+  }
+
+  if (driftBtn) {
+    driftBtn.addEventListener("click", function () {
+      if (legs.length === 0) return;
+      const targetLeg = legs[0];
+      const fixture = fixturesById.get(targetLeg.fixture_id);
+      if (!fixture || !fixture.quotes || !fixture.quotes[targetLeg.outcome]) return;
+      const q = fixture.quotes[targetLeg.outcome];
+      const oldVal = q.decimal_quote_exact || q.decimal_quote || "missing";
+      const nextVal = driftedActive ? (q._orig || "2.00") : "2.40";
+      if (!q._orig) q._orig = oldVal;
+      driftedActive = !driftedActive;
+      q.decimal_quote_exact = nextVal;
+      q.decimal_quote = nextVal;
+      q.quote_version = driftedActive ? "v2-draft" : "v1";
+      targetLeg.quote = q;
+      pendingDrift = [
+        {
+          fixture_id: targetLeg.fixture_id,
+          outcome: targetLeg.outcome,
+          oldQuote: oldVal,
+          newQuote: nextVal,
+        },
+      ];
+      statusEl.textContent =
+        "Draft quote changed (" + oldVal + " -> " + nextVal + "). Acknowledge before freezing; any frozen slip remains unchanged.";
+      renderSlip();
+    });
+  }
+
+  if (ackDriftBtn) {
+    ackDriftBtn.addEventListener("click", function () {
+      pendingDrift = [];
+      statusEl.textContent = "Draft quote change acknowledged. Slip is reviewed and ready to freeze offline.";
+      renderSlip();
+    });
+  }
+
+  // Interactive revision switcher for the read-only frozen replay section.
+  if (payload.replay_report && Array.isArray(payload.replay_report.settlement_history)) {
+    const historyByVer = new Map(
+      payload.replay_report.settlement_history.map((rev) => [String(rev.settlement_version), rev])
+    );
+    const frozenLegsById = new Map(
+      payload.replay_report.slip.legs.map((leg) => [leg.fixture_id, leg])
+    );
+    const statusBadge = document.getElementById("replay-status-badge");
+    const settledQuoteEl = document.getElementById("replay-settled-quote");
+    const revLabelEl = document.getElementById("replay-rev-label");
+    const legsListEl = document.getElementById("replay-legs-list");
+
+    function badgeClass(status) {
+      if (status === "won") return "pill status-won";
+      if (status === "lost") return "pill status-lost";
+      if (status === "void") return "pill status-void";
+      return "pill warn";
+    }
+
+    function showRevision(verStr) {
+      const rev = historyByVer.get(verStr);
+      if (!rev) return;
+      document.querySelectorAll(".rev-btn").forEach((b) => {
+        b.setAttribute("aria-pressed", b.getAttribute("data-settlement-version") === verStr ? "true" : "false");
+      });
+      if (statusBadge) {
+        statusBadge.textContent = rev.status;
+        statusBadge.className = badgeClass(rev.status);
+      }
+      if (settledQuoteEl) {
+        settledQuoteEl.textContent = rev.settled_quote_display || "Not shown";
+      }
+      if (revLabelEl) {
+        revLabelEl.textContent = "Rev " + verStr;
+      }
+      if (legsListEl) {
+        legsListEl.innerHTML = "";
+        for (const sleg of rev.legs) {
+          const fleg = frozenLegsById.get(sleg.fixture_id);
+          const li = document.createElement("li");
+          li.className = "leg-item";
+          const legSlug = String(sleg.fixture_id || "")
+            .replace(/[^A-Za-z0-9_-]+/g, "-")
+            .replace(/^-+|-+$/g, "");
+          if (legSlug) {
+            li.id = "evidence-replay_report-legs-" + legSlug;
+          }
+          li.setAttribute("data-replay-leg", sleg.fixture_id);
+
+          const top = document.createElement("div");
+          top.className = "leg-top";
+
+          const info = document.createElement("div");
+          const matchEl = document.createElement("div");
+          matchEl.className = "leg-match";
+          matchEl.textContent = fleg.home + " vs " + fleg.away + " (" + fleg.pick_label + ")";
+          const metaEl = document.createElement("div");
+          metaEl.className = "leg-meta mono";
+          metaEl.textContent =
+            fleg.fixture_id +
+            " | 1X2 | kickoff " +
+            fleg.kickoff.replace("T", " ") +
+            " | sched rev " +
+            fleg.fixture_revision +
+            " | pred " +
+            String(fleg.prediction_id).slice(0, 12);
+          info.appendChild(matchEl);
+          info.appendChild(metaEl);
+
+          const pill = document.createElement("span");
+          pill.className = badgeClass(sleg.status);
+          pill.setAttribute("data-replay-leg-status", sleg.fixture_id);
+          pill.textContent = sleg.status;
+
+          top.appendChild(info);
+          top.appendChild(pill);
+
+          const metrics = document.createElement("div");
+          metrics.className = "leg-metrics";
+
+          const m1 = document.createElement("div");
+          m1.innerHTML = '<span class="metric-label">Frozen model probability</span>';
+          const v1 = document.createElement("span");
+          v1.className = "metric-val mono";
+          v1.textContent = formatPct(fleg.model_probability);
+          m1.appendChild(v1);
+
+          const m2 = document.createElement("div");
+          m2.innerHTML = '<span class="metric-label">Frozen original quote (synthetic)</span>';
+          const v2 = document.createElement("span");
+          v2.className = "metric-val mono";
+          v2.textContent =
+            fleg.quote_exact !== null
+              ? fleg.quote_display + " (exact " + fleg.quote_exact + ", " + (fleg.quote_version || "v1") + ")"
+              : "Missing quote (preserved as null)";
+          m2.appendChild(v2);
+
+          const m3 = document.createElement("div");
+          m3.innerHTML = '<span class="metric-label">Settlement rule factor</span>';
+          const v3 = document.createElement("span");
+          v3.className = "metric-val";
+          v3.textContent =
+            sleg.status === "void"
+              ? "Factor 1.00 for settlement only (original quote kept)"
+              : (fleg.quote_exact !== null ? "Active quote " + fleg.quote_exact : "No quote");
+          m3.appendChild(v3);
+
+          metrics.appendChild(m1);
+          metrics.appendChild(m2);
+          metrics.appendChild(m3);
+
+          li.appendChild(top);
+          li.appendChild(metrics);
+
+          const details = [];
+          if (sleg.result_version !== null && sleg.result_version !== undefined) {
+            let rText = "Result v" + sleg.result_version;
+            if (sleg.supersedes_version !== null && sleg.supersedes_version !== undefined) {
+              rText += " (supersedes v" + sleg.supersedes_version + ")";
+            }
+            details.push(rText);
+          }
+          if (sleg.actual_outcome) details.push("Actual: " + sleg.actual_outcome);
+          if (sleg.void_reason) details.push("Void reason: " + sleg.void_reason);
+          if (sleg.note) details.push("Note: " + sleg.note);
+          if (details.length > 0) {
+            const p = document.createElement("p");
+            p.className = "leg-detail";
+            p.textContent = details.join(" | ");
+            li.appendChild(p);
+          }
+
+          legsListEl.appendChild(li);
+        }
+      }
+    }
+
+    document.querySelectorAll(".rev-btn").forEach((btn) => {
+      btn.addEventListener("click", function () {
+        showRevision(btn.getAttribute("data-settlement-version"));
+      });
+    });
+  }
+
+  renderSlip();
+  if (typeof window !== "undefined" && window.CourtPitchAssistant && typeof window.CourtPitchAssistant.mount === "function") {
+    window.CourtPitchAssistant.mount({
+      dataScriptId: "slip-data",
+      formId: "ask-form",
+      inputId: "ask-input",
+      outputId: "ask-answer",
+      answerId: "ask-text",
+      citationsId: "ask-cites",
+      chipSelector: "#ask-chips .chip",
+    });
+  }
+})();
+</script>
+</body>
+</html>

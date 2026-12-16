@@ -26,8 +26,8 @@ class Prediction:
 
 def probabilities(counts: Mapping[str, int], alpha: float = 1.0) -> Dict[str, float]:
     """Additive (Laplace) smoothed outcome frequencies."""
-    if alpha <= 0:
-        raise ValueError(f"alpha must be > 0, got {alpha!r}")
+    if not 0 < alpha < float('inf'):
+        raise ValueError(f"alpha must be finite and > 0, got {alpha!r}")
     unknown = set(counts) - set(OUTCOMES)
     if unknown:
         raise ValueError(f"unknown outcome(s) in counts: {sorted(unknown)}")

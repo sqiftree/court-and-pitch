@@ -35,7 +35,8 @@ The bundled demo uses 30 synthetic fixtures, so you can run it offline without a
   "n": 30,
   "kickoff_groups": 10,
   "log_loss": 1.1327887579973928,
-  "brier": 0.6888608101676884
+  "brier": 0.6888608101676884,
+  "rps": 0.22558413468267968
 }
 ```
 

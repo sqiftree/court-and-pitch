@@ -1,5 +1,37 @@
 # Worklog
 
+## 2026-12-14: correct the uniform RPS baseline in code docs
+
+- `rps()` divided the squared cumulative errors by the two categories it compares, so a uniform forecast scores 5/18 = 0.2778, but the docstring and the 2026-12-12 entry here both claimed 0.3333. Ran the score on a uniform forecast to confirm 0.277778 for H and A and 0.111111 for D.
+- Corrected the `rps()` docstring to state 5/18 and the division, and fixed the 2026-12-12 entry's "33.33% uniform baseline" to 27.78%. The demo score of 22.56% is unchanged and still below the uniform baseline.
+- Also pushed the pending reliability validation commit into the `feat/metrics-rps-reliability` branch, so PR #20 carries the fix instead of leaving it on a side branch.
+- Verification: `python3 -m unittest tests.test_evaluate` passed 24 tests; the demo value in `README.md` (0.22558413468267968) is produced by real scoring, only the prose baseline was wrong.
+
+## 2026-12-13: validate reliability inputs
+
+- Mes reused the scoring metrics' probability validation in `reliability_table` so malformed forecasts are rejected before binning. The docstring now matches the bin edges, including 1.0 in the final bin.
+- Regression tests reproduced invalid inputs slipping through or raising the wrong error. After the fix, the Docker Compose suite reported 260 tests, 6 skipped, and no failures.
+
+## 2026-12-12: ranked probability score and reliability table
+
+- Mes added an ordered Ranked Probability Score (`rps`) over H/D/A to `courtpitch/evaluate.py`, alongside the existing log loss, Brier and accuracy. `Evaluation` now carries `rps`, and `run_baseline.py` prints it and includes it in the JSON output (22.56% on the synthetic demo, below the 27.78% uniform baseline).
+- Mes added `reliability_table`, which bins each outcome's forecast probability into ten bins and reports mean probability, empirical rate and calibration gap per bin. Empty bins report `None` rather than 0, so an unpopulated bin cannot be mistaken for a calibrated one.
+- This closes the `courtpitch/evaluate.py` row in the [build and test map](docs/RESEARCH.md) that reserved `rps` and `reliability_table`.
+- Verification: full offline suite green (258 tests), including `test_rps_matches_hand_computed` and `test_reliability_bins_report_counts`. README sample JSON refreshed with the real `rps` value.
+
+## 2026-12-11: sync docs branch and open PR
+
+- Mes synced `docs/m2-paired-evaluation` with `origin/main` after the M2 feature was merged via PR #18, re-ran the full suite (OK) and opened a PR for this branch so Yashif can review the paired evaluation note.
+
+## 2026-12-09: paired evaluation example
+
+- Mes added a synthetic M2 example to `docs/PRD.md` separating coverage across eligible fixtures from the Brier comparison on shared predictions. The example defines what to report when there are no pairs. It does not change the model or report measured performance.
+- Verification: all 231 offline tests passed, and both static report builders passed their loopback smoke checks.
+
+## 2026-12-08: baseline smoothing validation
+
+- Mes reproduced NaN and positive infinity slipping through the smoothing prior check. The baseline now rejects both before calculating probabilities. Regression test: `python3 -m unittest tests.test_baseline_prior`.
+
 - Mes created the private repository and documented a proposed experiment on player information. No data had been imported and no backtest had been run.
 - The project opened to the community with an MIT license, contribution guidelines and requirements for implementation and evaluation.
 - Mes catalogued GitHub and Kaggle sources and tested an outcome-frequency baseline on the 2023/24 EPL season without uploading raw data.
@@ -109,6 +141,14 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - Both commands were verified locally against clean output paths (slip `800553ab...`, original quote `3.00`; smoke reported "built 1 file; artifact allowlist and loopback smoke passed"), and the PR run executed the new steps on GitHub's runner: 208 tests passed, demo-lifecycle printed the expected JSON, and the smoke step logged "artifact allowlist approved 1 file".
 - No test or runtime code changes; `build/` stays ignored, so the CI steps write no tracked files.
 
+## M5: deterministic job pipeline
+
+- Added `courtpitch/jobs.py` and `run_job.py`: a registry of jobs with the states `enabled`, `muted` and `disabled`, five fixed stages (ingest, snapshot, predict, settle, report), bounded exponential backoff with an injected clock and sleeper, and a SQLite ledger for state events, source attempts, snapshots and settlement history.
+- A disabled job raises `JobDisabledError` before any source is loaded and before any output directory exists. A muted job runs all ledger stages and freezes a complete snapshot, but the report stage is recorded as `suppressed` and nothing is written. A required source that still fails after its retries quarantines the run: no report, no output directory, and `forecast_runs`, `predictions` and `frozen_slips` stay empty because the freeze runs only after every required source has loaded. Triggers reject promoting a quarantined snapshot and reject DELETE on snapshots and settlement rows.
+- Settlement applies only revisions observed at or before the evaluation instant, and corrections append new settlement versions that name the version they supersede. Report runs call the existing builders, so both match and slip output stay a single `index.html` under `courtpitch.deploy.collect`.
+- Added an end-to-end `run_job.py demo` smoke step against a temporary directory in `.github/workflows/offline.yml` after merging `origin/main` (`e309397`).
+- Verification: `python3 -m unittest tests.test_jobs -v` passed all 10 tests; `python3 -m unittest discover -s tests -v` passed all 218 tests; `tools/smoke_preview.py --dry-run` passed for both `build_demo.py` and `build_slip_demo.py`; `run_job.py demo` end-to-end smoke passed; `git diff --check` was clean.
+- Documentation lives in `docs/JOBS.md`: registry states, stage contract, retry policy with a worked example, the quarantine guarantee, and CLI usage.
 ## M5: read-only report assistant
 
 - Added `courtpitch/assistant.py`, a deterministic question layer over the frozen report payload. It answers from stored fields only and abstains when the report holds no evidence: form, injuries, lineups and "who will win" for a team outside the fixture all return the abstention text with no citations.
@@ -124,3 +164,11 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - Wired real `id="evidence-..."` targets onto probability rows, fixture headers, provenance metadata, synthetic quote cells, and frozen replay slip tiles/legs in `build_demo.py`, `build_slip_demo.py`, and `courtpitch/assets/slip_demo.js`, with accessible `:target` highlight rings, `:focus-visible` outlines, keyboard focus transfer on citation click, and `>= 44px` (`2.75rem`) mobile touch targets.
 - Fixed the 765px horizontal scrollbar documented above (and a 360px table card overflow) by switching `.grid.two` and `.layout` tracks to `minmax(0, 1.15fr) minmax(0, 0.85fr)` (at `860px` on the match report), setting `min-width: 0` on `.card` and `.fixtures-col`, and allowing `overflow-wrap: anywhere` on monospace `<dd>` values.
 - Verification: `python3 -m unittest discover -s tests -v` passed all 233 tests with 0 skips (including Node.js parity across single-match, draft slip, and frozen replay slip payloads, plus builder anchor-resolution checks); `tools/smoke_preview.py --builder build_demo.py --dry-run` and `tools/smoke_preview.py --builder build_slip_demo.py --dry-run` both passed `['index.html']` allowlist and loopback checks; headless Chromium audit confirmed clickable `#evidence-...` `:target` outlines, `>= 44px` mobile hit targets, and zero horizontal overflow at `360px`, `390px`, `765px`, `820px`, and `1440px`.
+
+## M2: goals and player ablation
+
+- Added `courtpitch/goals.py`, `run_m2_ablation.py` and `data/synthetic_m2_football.json` (30 fixtures, 36 players, 360 appearances, deterministic synthetic cohort). Leakage gates reject target-match appearances in history, post-match actual-minutes features, starting XI published after cutoff, status first seen after cutoff, and live-mode rows without a verifiable timestamp, each raising `TemporalLeakageError`.
+- `PoissonGoalsModel` fits a positive league prior and attack/defence strengths, predicts 1X2 through a tail-aware score grid, and raises `TailMassError` rather than silently dropping tail mass. Abstention lowers reported coverage instead of hiding hard fixtures.
+- Player ablation replaces confirmed-out and lower-chance starters with the next available bench player by minutes, honours chance-of-playing ordering (confirmed-out 0.0, then uncertain, unknown, available) and never double-allocates one replacement to two absent starters. Variants: baseline, goals_team_only, goals_player_ablation.
+- The walk forward is paired on identical fixtures: 30/30 covered per variant, log loss baseline 1.027336, goals_team_only 1.066134, goals_player_ablation 1.078752. The player variant is slightly worse, which is the expected result on a synthetic cohort with no real player signal. All five negative controls are rejected, and text and `--json` CLI output is deterministic and em-dash free.
+- Verification: `python3 -m unittest tests.test_m2_goals_ablation -v` passed all 20 tests; `python3 -m unittest discover -s tests` passed all 250 tests. Synthetic cohort only, no measured performance claim.

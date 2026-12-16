@@ -26,6 +26,10 @@ Players: model status (confirmed out, uncertain, available, unknown), chance of 
 
 Run ablation tests on identical cohorts and horizons: team only → team + availability → team + role/replacement. Report coverage across all fixtures and paired results on the overlap of predictions; abstaining must not hide hard matches. If performance does not improve, keep the finding and do not change the default. NBA starts with a winner baseline and a rotation journal; do not copy football goal distributions onto basketball points.
 
+### M2 acceptance example: coverage is not paired performance
+
+Use one synthetic holdout, one target and one horizon. Suppose the baseline predicts settled fixtures A, B and C; the player variant predicts A and C but abstains on B. Report coverage as 3/3 and 2/3, and keep B's abstention reason visible. For the paired score, use only A and C for **both** models. For example, if baseline Brier losses on A and C are 0.30 and 0.50, and player losses are 0.20 and 0.70, the mean paired difference (player minus baseline) is +0.05 over two fixtures. Positive means worse for the player variant. These numbers illustrate the calculation; they are not measured results. If there is no overlap, report `n=0` and no paired score, not zero loss.
+
 ## Evaluation and simulator
 
 Split walk-forward by time; choose parameters and fit calibration only on the past, and lock them before the final holdout. Simultaneous matches are predicted as a batch before results are updated. Log loss = mean of -ln(actual p_label); if p=0, report infinity or a preregistered smoothing policy, not a correction made after seeing results. Multiclass Brier = mean of the squared differences between probabilities and the one-hot vector, without dividing by the number of classes. Add a reliability plot per class with the number of examples per bin; an empty bin is not a zero. For paired comparisons, report the mean difference, sample size, time range, and bootstrap intervals per week block; without sample support, do not conclude superiority. Keep synthetic, replay, and live separate in all reports.

@@ -178,3 +178,12 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - Player ablation replaces confirmed-out and lower-chance starters with the next available bench player by minutes, honours chance-of-playing ordering (confirmed-out 0.0, then uncertain, unknown, available) and never double-allocates one replacement to two absent starters. Variants: baseline, goals_team_only, goals_player_ablation.
 - The walk forward is paired on identical fixtures: 30/30 covered per variant, log loss baseline 1.027336, goals_team_only 1.066134, goals_player_ablation 1.078752. The player variant is slightly worse, which is the expected result on a synthetic cohort with no real player signal. All five negative controls are rejected, and text and `--json` CLI output is deterministic and em-dash free.
 - Verification: `python3 -m unittest tests.test_m2_goals_ablation -v` passed all 20 tests; `python3 -m unittest discover -s tests` passed all 250 tests. Synthetic cohort only, no measured performance claim.
+
+## Preview: two-page site for match and slip reports
+
+- Added `tools/build_site.py`: runs `build_demo.py` and `build_slip_demo.py` into scratch directories, injects a small inline navigation bar linking the two pages, and writes `index.html` (match report) and `slip.html` (slip report). Both pages stay offline and self-contained; the script refuses to write into a directory holding unrelated files.
+- `tools/smoke_preview.py --builder tools/build_site.py --dry-run` passes: allowlist approves 2 files and both return 200 on loopback.
+- Added `tests/test_build_site.py` (5 tests): both pages written, navigation links and `aria-current` present, no external URLs, unrelated files preserved, smoke accepts the builder.
+- Published to `origin/preview` commit `ab24c96ff4f559ee848aeee54c41a49078ef1b55` (parent `458b4768`). Live checks: `/` 200 (49736 B), `/slip.html` 200 (74807 B).
+- Updated `docs/DEPLOY.md` and `README.md` with the two-page publish flow and live links.
+- Verification: `python3 -m unittest discover -s tests` passed 278 tests; `dist/` removed after publish.

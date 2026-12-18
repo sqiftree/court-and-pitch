@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-18: M3 rotation scaffold with minutes and overtime constraints
+
+- Added `courtpitch/nba/rotation.py` for M3: `allocate_regulation` pins each team to 240 minutes with deterministic largest-remainder rounding, `allocate_overtime` uses its own 5-minute-per-period pool instead of taking from the 240, and `with_substitution` exchanges two players' minutes without changing the total.
+- Absences: a `confirmed_out` player gets zero minutes and exactly one unused replacement; a second absence cannot reuse that replacement, and a roster with no replacement left raises `RotationConstraintError`. `unknown` stays distinct from `confirmed_out` and keeps a non-zero chance of playing.
+- Time gate: status timestamps, starting-lineup announcement and `observed_at` for actual minutes must be at or before the cutoff. Rows without a verified timestamp are rejected with `TemporalLeakageError`, so live-mode rows cannot slip into a prediction. `run_negative_controls()` checks seven malformed inputs and the demo fails if any is accepted.
+- Inputs are synthetic. No real player data, no walk-forward evaluation, no accuracy claim yet; the role weights (32/18/8) are placeholders. Limits written in `docs/ROTATION.md`.
+- Verification: `python3 -m unittest tests.test_nba_rotation` passed 23 tests; full `python3 -m unittest discover -s tests` passed 301 tests; `python3 run_nba_rotation.py` exits 0 and prints total 240 plus the separate overtime total of 25.
+
 ## 2026-12-16: refresh README screenshots, document the assistant and republish the preview
 
 - The preview site was offline: `origin/preview` no longer existed and GitHub Pages was disabled, so `https://sqiftree.github.io/court-and-pitch/` returned 404. Rebuilt the match report from `main` (`d0d2984`), pushed it to `origin/preview` with `tools/publish_preview.py`, and enabled Pages on that branch. The live page now matches the local build byte for byte and includes the assistant and citation markup.

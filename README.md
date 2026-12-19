@@ -42,6 +42,21 @@ The bundled demo uses 30 synthetic fixtures, so you can run it offline without a
 
 Open `fixtures` in the output to check the arithmetic yourself. The first three matches kick off together, so each starts with equal odds. After three home wins, the next group gets probabilities of 4/6 for a home win, 1/6 for a draw and 1/6 for an away win. This CLI uses the frequency baseline, not the Poisson experiment above.
 
+## NBA winner baseline
+
+```sh
+python run_nba_winner.py --json
+```
+
+NBA games have no draw, so the target is home or away win after overtime. The
+bundled file `data/synthetic_nba_games.csv` holds 32 invented games (two went to
+overtime). With a Laplace prior, `alpha = 1`, an empty history gives 0.5/0.5 and
+games sharing a tipoff never see each other's result. On this synthetic cohort
+the baseline scores log loss 0.7334 and Brier 0.5390, which is worse than a coin
+flip; the invented scores carry no real signal, so treat it as a pipeline check.
+Point totals and football goal distributions are not part of this model. Details
+in [docs/NBA_WINNER.md](docs/NBA_WINNER.md).
+
 ## What was known at kickoff?
 
 A match played on Saturday can still be missing from a Sunday forecast if its result hasn't reached the dataset. The forecast CLI checks when each result was **observed**, not just when the match started. For real fixtures, SQLite accepts a new frozen forecast only before the earliest kickoff in the batch. Late synthetic runs are marked as replays.

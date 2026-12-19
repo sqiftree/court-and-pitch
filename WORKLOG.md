@@ -195,3 +195,4 @@ Work continued on `feat/upcoming-training` in [PR #2](https://github.com/sqiftre
 - Published to `origin/preview` commit `ab24c96ff4f559ee848aeee54c41a49078ef1b55` (parent `458b4768`). Live checks: `/` 200 (49736 B), `/slip.html` 200 (74807 B).
 - Updated `docs/DEPLOY.md` and `README.md` with the two-page publish flow and live links.
 - Verification: `python3 -m unittest discover -s tests` passed 278 tests; `dist/` removed after publish.
+- 2026-12-19 (cron): Hardened M3 rotation. New scripts/m3_hand_check.py (commit 4cdb617): independent hand-computed expectations for the 240-minute allocation (largest-remainder, weights 32/18/8, chance-of-playing, replacement s3->r1) plus overtime 5x2x5=50 check. All 301 tests OK. Branch feat/nba-rotation-scaffold pushed; PR #23 open.

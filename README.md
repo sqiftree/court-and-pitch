@@ -52,8 +52,9 @@ NBA games have no draw, so the target is home or away win after overtime. The
 bundled file `data/synthetic_nba_games.csv` holds 32 invented games (two went to
 overtime). With a Laplace prior, `alpha = 1`, an empty history gives 0.5/0.5 and
 games sharing a tipoff never see each other's result. On this synthetic cohort
-the baseline scores log loss 0.7334 and Brier 0.5390, which is worse than a coin
-flip; the invented scores carry no real signal, so treat it as a pipeline check.
+the baseline scores log loss 0.7334 and Brier 0.5390, which is worse than the
+constant 0.5/0.5 reference it is now scored against (0.6931 / 0.5000); the
+invented scores carry no real signal, so treat it as a pipeline check.
 Point totals and football goal distributions are not part of this model. Details
 in [docs/NBA_WINNER.md](docs/NBA_WINNER.md).
 

@@ -1,3 +1,4 @@
+- 2026-12-20 (cron): Constant reference floor for the NBA winner baseline. `courtpitch/nba/evaluate.py` gains `constant_probs()` and `reference_metrics()`, `Evaluation` carries a `reference` field, and `run_nba_winner.py` prints the 0.5/0.5 log loss and Brier on the same cohort plus a `beats_reference` flag in `--json`. `tests/test_nba_winner.py` 32 -> 40 tests; full suite `Ran 341 tests ... OK`. Model 0.7334 vs reference 0.6931, so the CLI states the cohort has no signal over the reference. Branch feat/nba-constant-reference.
 - 2026-12-19 (cron): Hardened M3 rotation. New scripts/m3_hand_check.py (commit 4cdb617): independent hand-computed expectations for the 240-minute allocation (largest-remainder, weights 32/18/8, chance-of-playing, replacement s3->r1) plus overtime 5x2x5=50 check. All 301 tests OK. Branch feat/nba-rotation-scaffold pushed; PR #23 open.
 
 ## M3: NBA winner baseline

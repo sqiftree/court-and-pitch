@@ -31,6 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
 def payload(args: argparse.Namespace) -> dict:
     games = load_games(args.data)
     result = evaluate(games, alpha=args.alpha, window=args.window)
+    reference = result.reference
+    if reference is None:  # evaluate() always fills this; guards manual construction
+        raise ValueError("evaluation has no reference metrics")
     return {
         "synthetic": True,
         "data": str(args.data),
@@ -42,6 +45,10 @@ def payload(args: argparse.Namespace) -> dict:
         "accuracy": result.accuracy,
         "home_rate": result.home_rate,
         "overtime_games": sum(1 for game in games if game.went_to_overtime),
+        "reference_probability": reference.probability,
+        "reference_log_loss": reference.log_loss,
+        "reference_brier": reference.brier,
+        "beats_reference": result.log_loss < reference.log_loss,
     }
 
 
@@ -66,6 +73,14 @@ def main(argv=None) -> int:
     print(f"brier: {data['brier']:.4f}")
     print(f"accuracy: {data['accuracy']:.4f}")
     print(f"home win rate: {data['home_rate']:.4f}")
+    print(
+        "reference (constant "
+        f"{data['reference_probability']:.4f} each side): "
+        f"log loss {data['reference_log_loss']:.4f}, "
+        f"brier {data['reference_brier']:.4f}"
+    )
+    if not data["beats_reference"]:
+        print("this cohort has no signal over the constant reference")
     return 0
 
 

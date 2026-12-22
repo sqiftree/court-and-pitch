@@ -125,6 +125,55 @@ def reliability_table(
     return table
 
 
+CONSTANT_PROBABILITY = 0.5
+
+
+def constant_probs(probability: float = CONSTANT_PROBABILITY) -> Dict[str, float]:
+    """Reference forecast that ignores history: the same number for both sides."""
+    if not 0 < probability < 1:
+        raise ValueError(f"probability must be in (0, 1), got {probability!r}")
+    return {outcome: probability for outcome in OUTCOMES}
+
+
+@dataclass(frozen=True)
+class ReferenceMetrics:
+    """Scores of a forecast that carries no information, for comparison only."""
+
+    probability: float
+    n: int
+    log_loss: float
+    brier: float
+    accuracy: float
+
+
+def reference_metrics(
+    predictions: Iterable[Prediction],
+    probability: float = CONSTANT_PROBABILITY,
+) -> ReferenceMetrics:
+    """Score a constant forecast on the same games the model was scored on.
+
+    Same games, same metric code, so the comparison is like for like. This is
+    a floor, not a target: a model that cannot beat it has no signal on this
+    cohort, and the CLI says so instead of only asserting it in prose.
+    """
+    probs = constant_probs(probability)
+    predictions = list(predictions)
+    if not predictions:
+        raise ValueError("no predictions to compare against")
+    n = len(predictions)
+    outcomes = [prediction.game.result for prediction in predictions]
+    return ReferenceMetrics(
+        probability=probability,
+        n=n,
+        log_loss=sum(log_loss(probs, outcome) for outcome in outcomes) / n,
+        brier=sum(brier(probs, outcome) for outcome in outcomes) / n,
+        accuracy=sum(
+            1.0 if predicted_outcome(probs) == outcome else 0.0 for outcome in outcomes
+        )
+        / n,
+    )
+
+
 @dataclass(frozen=True)
 class Evaluation:
     alpha: float
@@ -135,6 +184,7 @@ class Evaluation:
     accuracy: float
     home_rate: float
     predictions: Tuple[Prediction, ...]
+    reference: Optional[ReferenceMetrics] = None
 
 
 def evaluate(
@@ -169,4 +219,5 @@ def evaluate(
         / n,
         home_rate=sum(1 for actual in actuals if actual == "H") / n,
         predictions=tuple(predictions),
+        reference=reference_metrics(predictions),
     )

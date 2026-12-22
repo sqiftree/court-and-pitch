@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import math
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -11,9 +12,11 @@ import run_nba_winner
 from courtpitch.nba.evaluate import (
     Evaluation,
     brier,
+    constant_probs,
     evaluate,
     log_loss,
     predicted_outcome,
+    reference_metrics,
     reliability_table,
 )
 from courtpitch.nba.winner import (
@@ -331,6 +334,61 @@ class EvaluateTest(unittest.TestCase):
             evaluate([make("g1", 1, 110, 100)], window=0)
 
 
+class ReferenceMetricsTest(unittest.TestCase):
+    def test_constant_probs_are_symmetric(self):
+        probs = constant_probs()
+
+        self.assertEqual(set(probs), set(OUTCOMES))
+        self.assertAlmostEqual(sum(probs.values()), 1.0, places=12)
+        self.assertEqual(probs["H"], probs["A"])
+
+    def test_constant_probs_reject_bad_probability(self):
+        for bad in (0.0, 1.0, -0.2, 1.5):
+            with self.assertRaises(ValueError):
+                constant_probs(bad)
+
+    def test_hand_computed_reference_matches_uniform_forecast(self):
+        predictions = walk_forward([make("g1", 1, 110, 100), make("g2", 2, 100, 110)])
+
+        reference = reference_metrics(predictions)
+
+        self.assertEqual(reference.n, 2)
+        self.assertAlmostEqual(reference.log_loss, math.log(2), places=12)
+        self.assertAlmostEqual(reference.brier, 0.5, places=12)
+        self.assertAlmostEqual(reference.accuracy, 0.5, places=12)
+
+    def test_reference_uses_the_same_games_as_the_model(self):
+        games = [make("g1", 1, 110, 100), make("g2", 2, 100, 110), make("g3", 3, 120, 111)]
+
+        result = evaluate(games)
+
+        reference = result.reference
+        assert reference is not None
+        self.assertEqual(reference.n, result.n)
+
+    def test_reference_is_beat_or_lost_by_the_model_honestly(self):
+        # First game is always 0.5/0.5, so a two-game cohort cannot tie by luck
+        # unless the model itself stayed uniform.
+        result = evaluate([make("g1", 1, 110, 100), make("g2", 2, 100, 110)])
+
+        reference = result.reference
+        assert reference is not None
+        self.assertGreater(result.log_loss, reference.log_loss)
+        self.assertAlmostEqual(reference.log_loss, math.log(2), places=12)
+
+    def test_empty_predictions_reject_reference(self):
+        with self.assertRaises(ValueError):
+            reference_metrics([])
+
+    def test_reference_ignores_the_model_probabilities(self):
+        # The reference is constant by definition, so a model with odd numbers
+        # on the same games must not change its score.
+        odd = Prediction(game=make("g1", 1, 110, 100), probs={"H": 0.9, "A": 0.1}, history_size=0)
+        plain = Prediction(game=make("g1", 1, 110, 100), probs={"H": 0.5, "A": 0.5}, history_size=0)
+
+        self.assertEqual(reference_metrics([odd]), reference_metrics([plain]))
+
+
 class BundledDataTest(unittest.TestCase):
     def test_bundled_dataset_is_synthetic_and_has_overtime_games(self):
         path = Path(run_nba_winner.DEFAULT_DATA)
@@ -357,6 +415,19 @@ class BundledDataTest(unittest.TestCase):
         self.assertIn("brier", payload)
         self.assertNotIn("draw", outputs[0].lower())
         self.assertNotIn("H/D/A", outputs[0])
+
+    def test_cli_reports_reference_floor_for_the_same_cohort(self):
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = run_nba_winner.main(["--json"])
+
+        self.assertEqual(code, 0)
+        payload = json.loads(buffer.getvalue())
+        self.assertEqual(payload["reference_probability"], 0.5)
+        self.assertAlmostEqual(payload["reference_log_loss"], math.log(2), places=12)
+        self.assertAlmostEqual(payload["reference_brier"], 0.5, places=12)
+        self.assertFalse(payload["beats_reference"])
+        self.assertGreater(payload["log_loss"], payload["reference_log_loss"])
 
     def test_cli_text_is_em_dash_free(self):
         buffer = io.StringIO()

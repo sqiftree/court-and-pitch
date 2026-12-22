@@ -104,10 +104,21 @@ python -m unittest discover -s tests
 
 ## Test results
 
-- `tests.test_nba_winner`: 32 tests, OK (loader rejection cases, overtime,
+- `tests.test_nba_winner`: 40 tests, OK (loader rejection cases, overtime,
   smoothing, simultaneity, timezone ordering, window, hand-computed metrics
-  and evaluation, CLI determinism and labeling).
-- Full suite: `Ran 333 tests ... OK` after this slice (301 before).
+  and evaluation, constant reference comparison, CLI determinism and labeling).
+- Full suite: `Ran 341 tests ... OK` after this slice (333 before).
+
+## Constant reference
+
+`run_nba_winner.py` now scores a constant 0.5/0.5 forecast on the exact same
+games, with the same metric code, and prints it next to the model. On the
+bundled synthetic cohort the model scores log loss 0.7334 against a reference
+of 0.6931 (Brier 0.5390 against 0.5000), so the CLI says plainly that the
+cohort has no signal over the reference. The number is a floor, not a target:
+beating 0.5 on 32 invented games still proves nothing about real NBA
+outcomes. `--json` exposes `reference_probability`, `reference_log_loss`,
+`reference_brier` and `beats_reference`.
 
 ## Files
 

@@ -126,7 +126,9 @@ outcomes. `--json` exposes `reference_probability`, `reference_log_loss`,
 | :--- | :--- |
 | `courtpitch/nba/winner.py` | `Game`, strict CSV loader, smoothed probabilities, walk-forward |
 | `courtpitch/nba/evaluate.py` | log loss, Brier, calibration bins, cohort evaluation |
+| `courtpitch/nba/rotation.py` | 240-minute regulation allocation, overtime pool, leakage gates ([docs/ROTATION.md](ROTATION.md)) |
 | `run_nba_winner.py` | CLI, text and JSON, synthetic flag |
 | `data/synthetic_nba_games.csv` | 32 invented games |
 | `tests/test_nba_winner.py` | unit and CLI tests |
+| `docs/ROTATION.md` | rotation rules, limits and what the tests do not prove |
 | `docs/NBA_WINNER.md` | this document |

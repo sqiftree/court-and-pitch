@@ -82,6 +82,32 @@ The numbers are a smoke test of the pipeline, not evidence of skill.
 - Overtime is treated like any other result; it is not modeled as a separate
   process because totals are out of scope.
 
+## Alpha and window sweep
+
+`scripts/nba_alpha_window_sweep.py` scores every `alpha` in `(0.5, 1.0, 2.0, 4.0)`
+against every `window` in `(all, 10, 20)` on the same games, with the same
+walk-forward code and the same metric functions as `run_nba_winner.py`. The
+constant reference floor is recomputed in the same run.
+
+```sh
+python scripts/nba_alpha_window_sweep.py
+python scripts/nba_alpha_window_sweep.py --json
+```
+
+On the synthetic cohort no cell beats the floor: the best log loss is 0.7127 at
+`alpha = 4`, `window = all`, still above 0.6931. Higher `alpha` pulls the
+frequencies back toward 0.5, which is the right direction when the history holds
+no real home advantage pattern. That is a property of the invented data, not
+evidence that `alpha = 4` is a better default. A window helps a little because
+it caps how stale a single result can get, but at 32 games the window is also
+just discarding data.
+
+The grid is deliberately coarse and the script says so in its own output: tuned
+defaults need licensed results and a validation split, not 32 invented games.
+The 13 tests in `tests/test_nba_alpha_window_sweep.py` pin the grid size, the
+determinism, the default cell matching `run_nba_winner.py`, and the honest case
+(nothing beats the floor).
+
 ## Cases that would break the claim
 
 - A dataset where tipoffs are stored naive or in mixed offsets without offsets:

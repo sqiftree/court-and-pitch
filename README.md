@@ -57,6 +57,12 @@ constant 0.5/0.5 reference it is now scored against (0.6931 / 0.5000); the
 invented scores carry no real signal, so treat it as a pipeline check.
 `scripts/nba_alpha_window_sweep.py` repeats that scoring across an alpha and
 window grid; no cell beats the floor on this cohort either.
+`run_nba_journal.py` replays a synthetic availability journal at one cutoff: a
+report published after the cutoff is listed as withheld instead of applied, a
+correction names the report it replaces, and a player with no visible report
+stays `unknown` rather than out. Those statuses then feed the rotation
+allocation. Details in [docs/NBA_JOURNAL.md](docs/NBA_JOURNAL.md).
+
 Point totals and football goal distributions are not part of this model. Details
 in [docs/NBA_WINNER.md](docs/NBA_WINNER.md).
 

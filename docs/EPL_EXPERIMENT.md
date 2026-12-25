@@ -111,11 +111,11 @@ to choose history length stably. Per the protocol, the choice remains
 ## Reproduction
 
 Prerequisite: Python 3.11+ (run with CPython 3.14.9), no third-party
-dependencies. The local cache must be available; `--no-download` forces a
-failure if a season is missing instead of downloading it.
+dependencies. Run the commands from the repository root. The local cache must
+be available; `--no-download` forces a failure if a season is missing instead of
+downloading it.
 
 ```bash
-cd /home/vic/court-and-pitch
 python3 -m experiments.run_experiment --no-download \
     --output artifacts/epl_experiment.json
 python3 -m unittest tests.test_experiment_runner -v

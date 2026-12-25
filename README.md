@@ -66,6 +66,12 @@ allocation. Details in [docs/NBA_JOURNAL.md](docs/NBA_JOURNAL.md).
 Point totals and football goal distributions are not part of this model. Details
 in [docs/NBA_WINNER.md](docs/NBA_WINNER.md).
 
+`python3 run_nba_rotation.py` exercises the separate rotation scaffold: a team's
+regulation minutes always add up to 240, overtime gets its own pool, a confirmed
+absence is not the same as `unknown`, and any timestamped input published after
+the cutoff is rejected. It takes synthetic rosters only and makes no accuracy
+claim; see [docs/ROTATION.md](docs/ROTATION.md).
+
 ## What was known at kickoff?
 
 A match played on Saturday can still be missing from a Sunday forecast if its result hasn't reached the dataset. The forecast CLI checks when each result was **observed**, not just when the match started. For real fixtures, SQLite accepts a new frozen forecast only before the earliest kickoff in the batch. Late synthetic runs are marked as replays.

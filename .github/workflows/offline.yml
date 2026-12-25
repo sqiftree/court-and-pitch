@@ -18,6 +18,7 @@ jobs:
       - run: python run_baseline.py
       - run: python run_nba_winner.py
       - run: python scripts/nba_alpha_window_sweep.py
+      - run: python run_nba_journal.py
       - name: Slip lifecycle end to end
         run: python run_slip.py demo-lifecycle --db build/slips.sqlite --output-dir build/synthetic-parlay-slip --json
       - name: Slip report artifact smoke

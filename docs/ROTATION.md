@@ -1,20 +1,20 @@
 # M3 rotation scaffold
 
-Status: kode dan tes saja. Semua input sintetis. Belum ada data pemain asli, belum ada evaluasi, belum ada klaim performa.
+Status: code and tests only. All inputs are synthetic. No real player data, no evaluation, no performance claim.
 
-Modul: `courtpitch/nba/rotation.py`. Tes: `tests/test_nba_rotation.py`. Demo: `python3 run_nba_rotation.py`.
+Module: `courtpitch/nba/rotation.py`. Tests: `tests/test_nba_rotation.py`. Demo: `python3 run_nba_rotation.py`.
 
-## Aturan yang dikunci
+## Rules that are locked down
 
-- Menit regulasi satu tim selalu tepat 240. Alokasi dibulatkan dengan metode sisa terbesar, urut `(-sisa, player_id)` supaya hasilnya deterministik.
-- Overtime adalah proses terpisah: kolam menit sendiri (5 menit x periode x 5 pemain di lapangan), pemain dipilih dari yang masih eligible. Alokasi regulasi tidak berubah karena overtime.
-- Satu pemain `confirmed_out` dapat satu pengganti, pengganti yang sudah dipakai tidak dipakai lagi untuk absen lain. Kalau tidak ada pengganti tersisa, alokasi gagal dengan `RotationConstraintError`.
-- `unknown` berbeda dari `confirmed_out`: pemain `unknown` tetap dapat menit (chance 0.85), sedangkan `confirmed_out` dapat 0.
-- Substitusi menukar menit dua pemain dan menjaga total tetap 240. Pemain `confirmed_out` tidak bisa jadi sisi substitusi.
-- Gerbang kebocoran waktu: `published_at`, `first_seen_at`, `starter_announced_at`, dan `observed_at` untuk `actual_minutes` harus <= cutoff. Baris live tanpa timestamp terverifikasi ditolak. `actual_minutes` tanpa waktu observasi ditolak.
+- Regulation minutes for one team always add up to exactly 240. The allocation is rounded with the largest-remainder method, ordered by `(-remainder, player_id)` so the result is deterministic.
+- Overtime is a separate process: its own minute pool (5 minutes x periods x 5 players on the floor), with players picked from whoever is still eligible. The regulation allocation does not change because of overtime.
+- A single `confirmed_out` player gets one replacement, and a replacement already used is not reused for another absence. If no replacement is left, the allocation fails with `RotationConstraintError`.
+- `unknown` is different from `confirmed_out`: an `unknown` player still gets minutes (chance 0.85), while `confirmed_out` gets 0.
+- A substitution swaps the minutes of two players and keeps the total at 240. A `confirmed_out` player cannot be either side of a substitution.
+- Time leakage gate: `published_at`, `first_seen_at`, `starter_announced_at`, and `observed_at` for `actual_minutes` must all be <= cutoff. A live row without a verified timestamp is rejected. `actual_minutes` without an observation time is rejected.
 
-## Batas
+## Limits
 
-- Bobot peran masih tetap (starter 32, rotation 18, bench 8). Belum diestimasi dari data.
-- `starter_history` dan evaluasi walk-forward belum ada.
-- Tes hanya membuktikan batas aritmetika dan gerbang waktu. Akurasi menit belum diuji.
+- Role weights are still fixed (starter 32, rotation 18, bench 8). They are not estimated from data.
+- `starter_history` and walk-forward evaluation do not exist yet.
+- The tests only prove the arithmetic bounds and the time gates. Minute accuracy has not been tested.

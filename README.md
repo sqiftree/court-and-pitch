@@ -55,6 +55,8 @@ games sharing a tipoff never see each other's result. On this synthetic cohort
 the baseline scores log loss 0.7334 and Brier 0.5390, which is worse than the
 constant 0.5/0.5 reference it is now scored against (0.6931 / 0.5000); the
 invented scores carry no real signal, so treat it as a pipeline check.
+`scripts/nba_alpha_window_sweep.py` repeats that scoring across an alpha and
+window grid; no cell beats the floor on this cohort either.
 Point totals and football goal distributions are not part of this model. Details
 in [docs/NBA_WINNER.md](docs/NBA_WINNER.md).
 

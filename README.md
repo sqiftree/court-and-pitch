@@ -125,3 +125,11 @@ The public preview publishes both reports as one two-page site: [match report](h
 Does knowing a starter is unavailable improve on team ratings alone? To test it, we need a public availability report timestamped before the forecast, an estimate of the player's minutes, and a plausible replacement. A lineup announced later cannot count as an input. The NBA research track asks a related question about rotations and possessions; it does not yet have a forecasting model.
 
 If you have a timestamped source or a model to compare on the same fixtures, start with the [contribution guide](CONTRIBUTING.md). The [research notes](docs/RESEARCH.md) and [project milestones](docs/PRD.md) cover the open questions. Run the offline test suite with `python -m unittest discover -s tests -v`.
+
+## More documentation
+
+- [Job pipeline](docs/JOBS.md): the deterministic five-stage job that records every decision in SQLite before publishing.
+- [Source catalog](docs/SOURCE-CATALOG.md): candidate data sources, their licences, and how to check whether two of them overlap.
+- [Web source pilot](docs/WEB-PILOT.md): reading a pre-match preview and a post-match analysis without turning them into invented numbers.
+- [M4 work session](docs/M4-AGY-TASK.md): the freeze, settle and replay task list used for that milestone.
+- [M5 assistant note](docs/PR-m5-assistant.md): what the read-only report assistant answers and where it abstains.

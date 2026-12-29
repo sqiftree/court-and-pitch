@@ -19,6 +19,7 @@ A journal is a CSV with one row per published report:
 | `player_id` | player the report is about |
 | `status` | `available`, `uncertain`, or `confirmed_out` |
 | `published_at` | when the report became public, ISO 8601 with a UTC offset |
+| `first_seen_at` | when the pipeline could first read it, same format; blank means same as `published_at` |
 | `supersedes` | `event_id` of the report this one corrects, empty if none |
 | `source` | where the report came from; blank is rejected |
 
@@ -29,14 +30,25 @@ it replaces.
 
 `availability_at(events, cutoff=...)` replays the journal as of one instant:
 
-- A report with `published_at` after the cutoff does not enter the snapshot. It
-  is listed in `withheld`, so the output shows what was excluded instead of
-  hiding it. A late lineup announcement therefore cannot reach an earlier
-  forecast.
+- A report whose visibility instant is after the cutoff does not enter the
+  snapshot. It is listed in `withheld`, and `withheld_reasons` says why, so the
+  output shows what was excluded instead of hiding it. A late lineup
+  announcement therefore cannot reach an earlier forecast.
+- Visibility is `first_seen_at` when the row has one, else `published_at`. A
+  report published before the cutoff but first read after it was not available
+  to the run that froze the forecast, so it is withheld with
+  `first seen after the cutoff` even though its publication time looks safe.
+  Requiring both instants is what `docs/PRD.md` asks for.
+- A report with `first_seen_at` earlier than its own `published_at` is rejected
+  at load: the pipeline cannot read a report before it exists.
 - Among visible reports, the newest publication wins.
 - A correction (`supersedes`) must name the report currently applied for that
   player. Pointing at a report published later, at an event id that does not
   exist, or at itself is rejected.
+- A correction whose original was never visible before the cutoff is withheld
+  with `supersedes a report not yet visible`. Applying it alone would describe
+  a correction to a history the run never saw, so the row is kept out and the
+  player stays at whatever the visible rows say.
 - Two visible reports for one player at the same instant must agree. If they do
   not, replay is rejected rather than broken by an arbitrary tie-break.
 - A player with no visible report is `unknown`, not `confirmed_out`. Members of
@@ -78,9 +90,15 @@ gate. It exits non-zero if any gate stops rejecting its malformed input.
 
 ## Not yet modeled
 
-`docs/PRD.md` keeps event time, source publish time, and first-seen time apart,
-and lets a version into a snapshot only if both publication and first sighting
-fall before the cutoff. This schema stores `published_at` only and rejects a
-report without it, which is the strict half of that rule. A real ingest will
-need `first_seen_at` before any report is treated as observed rather than
-assumed.
+`docs/PRD.md` keeps event time, source publish time, and first-seen time apart.
+This schema now stores publication and first sighting, and a version enters a
+snapshot only if both fall before the cutoff. What is still missing:
+
+- Event time. "The player was ruled out on Tuesday for Thursday's game" and
+  "ruled out an hour before tip-off" keep the same row here.
+- Any real ingest. `first_seen_at` is a column a human or a future collector
+  fills in; nothing in this module fetches a report, so the field proves the
+  gate works, not that the pipeline has ever observed a live source.
+- `published_at` stays required rather than "if known". A report whose
+  publication time nobody recorded is rejected, which is stricter than the PRD
+  and safe until there is a source that reliably omits it.

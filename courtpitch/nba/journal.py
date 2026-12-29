@@ -1,16 +1,20 @@
 """NBA availability journal: timestamped status reports replayed at a cutoff.
 
 Pre-match availability is a log, not a mutable field. Every row is one report
-with the instant it was published, so a prediction made at a cutoff can only
-use reports that already existed. Reports published later stay in the log and
+with the instant it was published and the instant the forecast first saw it, so
+a prediction made at a cutoff can only use reports that were public *and*
+visible before the cutoff. Reports that fail either gate stay in the log and
 are listed as withheld instead of being applied silently.
 
 Rules encoded here follow docs/PRD.md (M3):
 
 - unknown status is not confirmed out
 - a status without a verified publication time cannot enter a prediction
+- a report that was published before the cutoff but recorded after it cannot
+  enter the prediction either: publication time is not the same as the moment
+  the pipeline could have read it
 - a corrected report supersedes the report it replaces, and cannot reach back
-  in time to edit one that was not yet public
+  in time to edit one that was not yet visible
 """
 
 from __future__ import annotations
@@ -29,11 +33,16 @@ JOURNAL_COLUMNS = (
     "player_id",
     "status",
     "published_at",
+    "first_seen_at",
     "supersedes",
     "source",
 )
 
 STATUS_UNKNOWN = "unknown"
+
+WITHHELD_PUBLISHED_LATE = "published after the cutoff"
+WITHHELD_SEEN_LATE = "first seen after the cutoff"
+WITHHELD_SUPERSEDES_UNSEEN = "supersedes a report not yet visible"
 
 
 class JournalError(ValueError):
@@ -53,8 +62,21 @@ class AvailabilityEvent:
     player_id: str
     status: str
     published_at: datetime
+    first_seen_at: datetime | None = None
     supersedes: str | None = None
     source: str = ""
+
+    @property
+    def visible_at(self) -> datetime:
+        """The instant the report could first have reached a forecast.
+
+        Publication says when the report was made public; ``first_seen_at``
+        says when this pipeline actually recorded it. Replay runs on the later
+        of the two, because a report nobody had read yet could not have been
+        used. A report with no ``first_seen_at`` is assumed to have been seen
+        the moment it was published.
+        """
+        return self.published_at if self.first_seen_at is None else self.first_seen_at
 
 
 @dataclass(frozen=True)
@@ -67,6 +89,7 @@ class AvailabilitySnapshot:
     applied_events: dict[tuple[str, str], AvailabilityEvent]
     superseded: tuple[str, ...]
     withheld: tuple[str, ...]
+    withheld_reasons: dict[str, str]
 
     def status(self, team: str, player_id: str) -> str:
         """Status at the cutoff; a player with no visible report is ``unknown``."""
@@ -87,6 +110,13 @@ def _validated(event: AvailabilityEvent) -> AvailabilityEvent:
     if event.status not in ROTATION_STATUSES:
         raise JournalError(f"unknown player status: {event.status!r}")
     _instant(event.published_at, f"{event.event_id}: published_at")
+    if event.first_seen_at is not None:
+        _instant(event.first_seen_at, f"{event.event_id}: first_seen_at")
+        if event.first_seen_at < event.published_at:
+            raise JournalError(
+                f"{event.event_id}: first_seen_at {event.first_seen_at.isoformat()} "
+                f"is before published_at {event.published_at.isoformat()}"
+            )
     if event.supersedes is not None:
         if not isinstance(event.supersedes, str) or not event.supersedes.strip():
             raise JournalError(
@@ -113,12 +143,20 @@ def load_journal(path: Union[str, Path]) -> list[AvailabilityEvent]:
                 published_at = datetime.fromisoformat(text)
             except ValueError:
                 raise JournalError(f"line {line}: published_at is not ISO 8601: {text!r}")
+            seen_text = (row["first_seen_at"] or "").strip()
+            try:
+                first_seen_at = datetime.fromisoformat(seen_text) if seen_text else None
+            except ValueError:
+                raise JournalError(
+                    f"line {line}: first_seen_at is not ISO 8601: {seen_text!r}"
+                )
             event = AvailabilityEvent(
                 event_id=(row["event_id"] or "").strip(),
                 team=(row["team"] or "").strip(),
                 player_id=(row["player_id"] or "").strip(),
                 status=(row["status"] or "").strip(),
                 published_at=published_at,
+                first_seen_at=first_seen_at,
                 supersedes=(row["supersedes"] or "").strip() or None,
                 source=(row["source"] or "").strip(),
             )
@@ -141,11 +179,12 @@ def availability_at(
 ) -> AvailabilitySnapshot:
     """Replay the journal as of ``cutoff``.
 
-    Events published after the cutoff are kept out of the snapshot and named in
-    ``withheld``. Between visible events the newest publication wins; two
-    visible reports for one player at the same instant must agree unless one
-    explicitly supersedes the other, because the log offers no honest way to
-    break the tie.
+    A report enters the snapshot only if it was both published and first seen
+    by the cutoff. Reports that fail either gate are kept out and named in
+    ``withheld`` with a reason. Between the reports that do enter, the newest
+    publication wins; two visible reports for one player at the same instant
+    must agree unless one explicitly supersedes the other, because the log
+    offers no honest way to break the tie.
     """
     _instant(cutoff, "cutoff")
 
@@ -162,15 +201,29 @@ def availability_at(
     applied_events: dict[tuple[str, str], AvailabilityEvent] = {}
     superseded: list[str] = []
     withheld: list[str] = []
+    withheld_reasons: dict[str, str] = {}
+
+    def withhold(event: AvailabilityEvent, reason: str) -> None:
+        withheld.append(event.event_id)
+        withheld_reasons[event.event_id] = reason
 
     for event in ordered:
         if event.published_at > cutoff:
-            withheld.append(event.event_id)
+            withhold(event, WITHHELD_PUBLISHED_LATE)
+            continue
+        if event.visible_at > cutoff:
+            withhold(event, WITHHELD_SEEN_LATE)
             continue
         key = (event.team, event.player_id)
         current = applied_events.get(key)
         if event.supersedes is not None:
             if current is None or current.event_id != event.supersedes:
+                if withheld_reasons.get(event.supersedes) == WITHHELD_SEEN_LATE:
+                    # The report being corrected had not reached this pipeline
+                    # by the cutoff, so applying the correction alone would
+                    # invent a history that never existed.
+                    withhold(event, WITHHELD_SUPERSEDES_UNSEEN)
+                    continue
                 latest = current.event_id if current is not None else "nothing"
                 raise JournalError(
                     f"{event.event_id}: supersedes {event.supersedes!r}, "
@@ -198,6 +251,7 @@ def availability_at(
         applied_events=dict(applied_events),
         superseded=tuple(superseded),
         withheld=tuple(withheld),
+        withheld_reasons=withheld_reasons,
     )
 
 
@@ -227,19 +281,31 @@ def with_availability(
 
 def run_negative_controls() -> list[dict[str, Any]]:
     """Every gate must reject (or withhold) its malformed input."""
-    from datetime import timedelta
+    from datetime import timedelta, timezone
 
-    cutoff = datetime(2026, 1, 10, 18, 0)
+    cutoff = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
     base = AvailabilityEvent("e1", "HOM", "s1", "confirmed_out", cutoff - timedelta(hours=2), source="synthetic")
     checks: list[dict[str, Any]] = []
 
+    # A fixture that rejects everything proves nothing: make sure the clean
+    # baseline replays first, so a broken control cannot pass for a gate.
+    baseline = availability_at([base], cutoff=cutoff)
+    if baseline.status("HOM", "s1") != "confirmed_out" or baseline.withheld:
+        raise JournalError("negative-control baseline does not replay cleanly")
+
     def record(name: str, fn) -> None:
+        """A control passes when it raises ``JournalError`` or returns a reason.
+
+        Gates that withhold instead of raising have nothing to complain about,
+        so they return the reason string they withheld for; returning ``None``
+        means the malformed input slipped through.
+        """
         try:
-            fn()
+            reason = fn()
         except JournalError as exc:
             checks.append({"control": name, "rejected": True, "reason": str(exc)})
         else:
-            checks.append({"control": name, "rejected": False, "reason": None})
+            checks.append({"control": name, "rejected": bool(reason), "reason": reason})
 
     def naive_timestamp() -> None:
         availability_at(
@@ -275,11 +341,51 @@ def run_negative_controls() -> list[dict[str, Any]]:
     def duplicate_event_id() -> None:
         availability_at([base, base], cutoff=cutoff)
 
-    def late_report_applied() -> None:
+    def late_report_applied() -> str:
         later = replace(base, event_id="e2", status="available", published_at=cutoff + timedelta(minutes=5))
         snapshot = availability_at([base, later], cutoff=cutoff)
-        if snapshot.status("HOM", "s1") != "confirmed_out" or "e2" not in snapshot.withheld:
+        if snapshot.status("HOM", "s1") != "confirmed_out":
             raise JournalError("a report published after the cutoff reached the snapshot")
+        if "e2" not in snapshot.withheld:
+            raise JournalError("a report published after the cutoff was dropped without a reason")
+        return f"e2 withheld: {snapshot.withheld_reasons['e2']}"
+
+    def first_seen_before_publication() -> None:
+        availability_at(
+            [replace(base, first_seen_at=base.published_at - timedelta(minutes=5))],
+            cutoff=cutoff,
+        )
+
+    def naive_first_seen() -> None:
+        availability_at(
+            [replace(base, first_seen_at=datetime(2026, 1, 10, 12, 0))],
+            cutoff=cutoff,
+        )
+
+    def report_first_seen_after_the_cutoff() -> str:
+        late = replace(base, first_seen_at=cutoff + timedelta(minutes=30))
+        snapshot = availability_at([late], cutoff=cutoff)
+        if snapshot.status("HOM", "s1") != STATUS_UNKNOWN:
+            raise JournalError("a report first seen after the cutoff reached the snapshot")
+        if "e1" not in snapshot.withheld:
+            raise JournalError("a report first seen after the cutoff was dropped without a reason")
+        return f"e1 withheld: {snapshot.withheld_reasons['e1']}"
+
+    def correction_without_the_report_it_replaces() -> str:
+        original = replace(base, first_seen_at=cutoff + timedelta(hours=3))
+        correction = replace(
+            base,
+            event_id="e2",
+            status="available",
+            published_at=cutoff - timedelta(minutes=30),
+            supersedes="e1",
+        )
+        snapshot = availability_at([original, correction], cutoff=cutoff)
+        if snapshot.status("HOM", "s1") != STATUS_UNKNOWN:
+            raise JournalError("a correction was applied without the report it replaces")
+        if "e2" not in snapshot.withheld:
+            raise JournalError("a correction of an unseen report was dropped without a reason")
+        return f"e2 withheld: {snapshot.withheld_reasons['e2']}"
 
     record("naive published_at", naive_timestamp)
     record("unknown status label", unknown_status_label)
@@ -289,4 +395,8 @@ def run_negative_controls() -> list[dict[str, Any]]:
     record("superseding an event id that does not exist", supersedes_unknown_event)
     record("duplicate event_id", duplicate_event_id)
     record("report published after the cutoff", late_report_applied)
+    record("first seen before it was published", first_seen_before_publication)
+    record("naive first_seen_at", naive_first_seen)
+    record("report first seen after the cutoff", report_first_seen_after_the_cutoff)
+    record("correction whose original was never seen", correction_without_the_report_it_replaces)
     return checks

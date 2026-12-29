@@ -26,6 +26,46 @@ A journal is a CSV with one row per published report:
 Reports are never edited in place. A correction is a new row that names the row
 it replaces.
 
+## From a dump to a row
+
+`courtpitch/nba/ingest.py` is the step between a source and this file. A dump is
+a CSV with these columns:
+
+| column | meaning |
+| --- | --- |
+| `source` | source label, no colon |
+| `source_record_id` | the identifier the source uses for that record |
+| `revision` | the source's revision counter for that record |
+| `team` | as in the journal |
+| `player_id` | as in the journal |
+| `status` | as in the journal |
+| `published_at` | as in the journal |
+
+A row's identity is `(source, source_record_id, revision)`, written as
+`source:record:rREVISION`. The player and team are payload, not identity: a
+renamed player does not become a new report, and a reused revision does not
+become a second one.
+
+`ingest_sources(paths, clock=..., existing=...)` appends rows with
+`first_seen_at` equal to the clock the caller passes in. It never reads a file
+modification time, since a copied file would rewrite history, and it never
+edits a row that is already recorded. Each row ends in one of four places:
+
+- appended: new identity, every field parses, publication time not after the
+  clock
+- duplicate: identity already recorded with the same payload, or twice in one
+  batch with the same payload; the first sighting is kept untouched
+- quarantined: same identity with a different payload, blank required field,
+  unknown status label, timestamp without an offset, publication time after
+  the clock, or a colon inside an identity field
+- refused: missing columns end the whole file, because a dump that is missing
+  a column is not a dump with bad rows, it is the wrong file
+
+A correction arrives as a new revision, so it becomes a new row and the old
+row stays where it was. Two payloads under one revision are never resolved by
+last-writer-wins; the later one goes to the quarantine list and names the
+recorded version it collided with.
+
 ## Replay rules
 
 `availability_at(events, cutoff=...)` replays the journal as of one instant:
@@ -71,12 +111,19 @@ minutes and the replacement logic.
 
 ```sh
 python run_nba_journal.py          # synthetic demo: replay, allocation, gates
-python -m unittest tests.test_nba_journal -v
+python run_nba_ingest.py           # synthetic demo: two dumps, duplicates, quarantine
+python -m unittest tests.test_nba_journal tests.test_nba_ingest -v
 ```
 
 The demo prints the visible reports, the superseded chain, the withheld report,
 the status at cutoff, the resulting regulation allocation, and one line per
 gate. It exits non-zero if any gate stops rejecting its malformed input.
+
+`run_nba_ingest.py` writes two dumps to `build/synthetic-nba-ingest/`, ingests
+them at one clock, runs a second pass at a later clock, prints every accepted
+row with its first sighting, every duplicate, every quarantined row with its
+reason, then replays the merged journal at both cutoffs and checks that the
+report first seen later stays out of the earlier one.
 
 ## What it does not do
 
@@ -84,6 +131,9 @@ gate. It exits non-zero if any gate stops rejecting its malformed input.
   `rotation.py`.
 - It does not authenticate a source. `source` is a label the caller supplies and
   is only checked for being non-empty.
+- It does not fetch anything. Ingest reads files that are already on disk; a
+  collector that talks to a network is a different job with different failure
+  modes.
 - It does not rate forecast quality. A journal alone cannot show whether
   availability information is useful, only whether a given run was allowed to
   see the report it used.
@@ -96,9 +146,10 @@ snapshot only if both fall before the cutoff. What is still missing:
 
 - Event time. "The player was ruled out on Tuesday for Thursday's game" and
   "ruled out an hour before tip-off" keep the same row here.
-- Any real ingest. `first_seen_at` is a column a human or a future collector
-  fills in; nothing in this module fetches a report, so the field proves the
-  gate works, not that the pipeline has ever observed a live source.
+- A live collector. Ingest turns dumps that already exist into journal rows;
+  nothing here schedules a fetch, retries a failed one, or notices that a source
+  went quiet, so a clean run shows the reader is honest, not that a feed exists.
 - `published_at` stays required rather than "if known". A report whose
   publication time nobody recorded is rejected, which is stricter than the PRD
   and safe until there is a source that reliably omits it.
+

@@ -61,7 +61,12 @@ window grid; no cell beats the floor on this cohort either.
 report published after the cutoff is listed as withheld instead of applied, a
 correction names the report it replaces, and a player with no visible report
 stays `unknown` rather than out. Those statuses then feed the rotation
-allocation. Details in [docs/NBA_JOURNAL.md](docs/NBA_JOURNAL.md).
+allocation. `run_nba_ingest.py` is the step before that: it reads raw dump
+files, gives each report a stable identity of source, record and revision,
+counts a repeat of a recorded version as a duplicate rather than appending it
+again, and quarantines a revision that comes back with different content
+instead of letting the later payload overwrite the earlier one. Details in
+[docs/NBA_JOURNAL.md](docs/NBA_JOURNAL.md).
 
 Point totals and football goal distributions are not part of this model. Details
 in [docs/NBA_WINNER.md](docs/NBA_WINNER.md).

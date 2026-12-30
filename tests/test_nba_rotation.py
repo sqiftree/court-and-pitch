@@ -6,11 +6,14 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta
+from unittest import mock
 
+from courtpitch.nba import rotation
 from courtpitch.nba.rotation import (
     MINUTES_PER_TEAM,
     ROTATION_STATUSES,
     RotationConstraintError,
+    RotationError,
     RotationPlayer,
     TemporalLeakageError,
     allocate_overtime,
@@ -218,9 +221,21 @@ class LeakageGateTest(unittest.TestCase):
 class NegativeControlsTest(unittest.TestCase):
     def test_all_negative_controls_rejected(self):
         checks = run_negative_controls()
-        self.assertGreaterEqual(len(checks), 5)
+        self.assertEqual(len(checks), 7)
         for check in checks:
             self.assertTrue(check["rejected"], check)
+
+    def test_a_baseline_that_cannot_allocate_stops_the_run(self):
+        # Seven rejections prove nothing if the clean roster is rejected too.
+        with mock.patch.object(
+            rotation,
+            "allocate_regulation",
+            side_effect=RotationConstraintError("baseline roster rejected"),
+        ):
+            with self.assertRaisesRegex(
+                RotationError, "negative-control baseline does not allocate"
+            ):
+                run_negative_controls()
 
 
 if __name__ == "__main__":

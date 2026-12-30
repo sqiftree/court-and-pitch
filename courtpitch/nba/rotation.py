@@ -354,6 +354,17 @@ def run_negative_controls() -> list[dict[str, Any]]:
         result = allocate_regulation(base, cutoff=cutoff)
         with_substitution(result, "nobody", "b1")
 
+    # A control only counts if the clean roster still allocates: a gate that
+    # rejects everything would otherwise make all seven look enforced.
+    try:
+        baseline = allocate_regulation(base, cutoff=cutoff)
+    except RotationError as exc:
+        raise RotationError(
+            f"negative-control baseline does not allocate cleanly: {exc}"
+        ) from exc
+    if baseline.total != MINUTES_PER_TEAM or baseline.unavailable:
+        raise RotationError("negative-control baseline does not allocate cleanly")
+
     record("status published after cutoff", late_status)
     record("starting XI announced after cutoff", late_starter_xi)
     record("actual minutes observed after cutoff", post_match_minutes)

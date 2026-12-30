@@ -884,6 +884,22 @@ def run_negative_controls(dataset: M2Dataset, horizon_hours: float = 24.0) -> li
         timestamp_verified=False,
     )
 
+    # A control only counts if clean input still predicts: a gate that rejects
+    # everything would otherwise make all five look enforced.
+    try:
+        predict_player_ablation(
+            fixture=target,
+            cutoff=cutoff,
+            team_model=model,
+            profiles=profiles,
+            appearances=appearances,
+            status_reports=[],
+        )
+    except GoalsModelError as exc:
+        raise GoalsModelError(
+            f"negative-control baseline does not predict cleanly: {exc}"
+        ) from exc
+
     controls = [
         ("post_match_actual_minutes", _run([leaked_minutes], appearances)),
         ("target_match_appearance", _run([], appearances + [leaked_appearance])),

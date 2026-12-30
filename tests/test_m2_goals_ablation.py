@@ -9,7 +9,9 @@ import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
+from courtpitch import goals
 from courtpitch.goals import (
     OUTCOMES,
     PLAYER_STATUSES,
@@ -506,8 +508,21 @@ class WalkForwardAblationAndCliTest(unittest.TestCase):
             )
 
         controls = run_negative_controls(dataset, horizon_hours=24.0)
-        self.assertGreaterEqual(len(controls), 4)
+        self.assertEqual(len(controls), 5)
         self.assertTrue(all(item["rejected"] and item["error_type"] == "TemporalLeakageError" for item in controls))
+
+    def test_a_baseline_that_cannot_predict_stops_the_run(self) -> None:
+        # Five rejections prove nothing if clean input is rejected too.
+        dataset = load_m2_dataset(DATASET_PATH)
+        with mock.patch.object(
+            goals,
+            "predict_player_ablation",
+            side_effect=TemporalLeakageError("clean input rejected"),
+        ):
+            with self.assertRaisesRegex(
+                GoalsModelError, "negative-control baseline does not predict"
+            ):
+                run_negative_controls(dataset, horizon_hours=24.0)
 
     def test_mutating_final_fixture_result_leaves_earlier_predictions_unchanged(self) -> None:
         dataset = load_m2_dataset(DATASET_PATH)

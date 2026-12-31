@@ -249,6 +249,38 @@ class Ledger:
             },
         }
 
+    def jobs(self) -> List[Dict[str, Any]]:
+        with self.session() as conn:
+            try:
+                rows = conn.execute(
+                    "SELECT job_id, report_kind, state, reason, created_at, updated_at "
+                    "FROM jobs ORDER BY job_id"
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return []
+        return [dict(row) for row in rows]
+
+    def job(self, job_id: str) -> Dict[str, Any]:
+        with self.session() as conn:
+            try:
+                row = conn.execute(
+                    "SELECT job_id, report_kind, state, reason, created_at, updated_at "
+                    "FROM jobs WHERE job_id = ?",
+                    (job_id,),
+                ).fetchone()
+            except sqlite3.OperationalError as error:
+                raise WebAppError(
+                    404, "unknown_job", "this ledger has no jobs table", {"job_id": job_id}
+                ) from error
+            if row is None:
+                raise WebAppError(404, "unknown_job", "no job with that id", {"job_id": job_id})
+            snapshots = conn.execute(
+                "SELECT run_id, status, is_complete, created_at FROM job_snapshots "
+                "WHERE job_id = ? ORDER BY created_at, run_id",
+                (job_id,),
+            ).fetchall()
+        return {"job": dict(row), "snapshots": [dict(item) for item in snapshots]}
+
 
 @dataclass(frozen=True)
 class App:
@@ -256,6 +288,7 @@ class App:
 
     ledger: Ledger
     version: str = VERSION
+    jobs_ledger: Optional[Ledger] = None
 
     def respond(
         self, method: str, target: str, body: bytes = b""
@@ -286,6 +319,16 @@ class App:
             return 200, {"Content-Type": JSON_TYPE}, _json(self.ledger.fixtures())
         if path == "/fixtures":
             return 200, {"Content-Type": HTML_TYPE}, self._fixtures_html().encode("utf-8")
+        if path == "/api/jobs":
+            return 200, {"Content-Type": JSON_TYPE}, _json(self.jobs())
+        if path == "/jobs":
+            return 200, {"Content-Type": HTML_TYPE}, self._jobs_html().encode("utf-8")
+        if path.startswith("/api/jobs/"):
+            job_id = unquote(path[len("/api/jobs/") :])
+            return 200, {"Content-Type": JSON_TYPE}, _json(self.job(job_id))
+        if path.startswith("/jobs/"):
+            job_id = unquote(path[len("/jobs/") :])
+            return 200, {"Content-Type": HTML_TYPE}, self._job_html(job_id).encode("utf-8")
         if path.startswith("/api/report/"):
             prediction_id = unquote(path[len("/api/report/") :])
             return 200, {"Content-Type": JSON_TYPE}, _json(self.ledger.report(prediction_id))
@@ -355,7 +398,8 @@ class App:
             "<h2>Endpoints</h2><p class=\"meta\">"
             "<a href=\"/api/health\">/api/health</a> | "
             "<a href=\"/api/fixtures\">/api/fixtures</a> | "
-            "<a href=\"/fixtures\">/fixtures</a></p>"
+            "<a href=\"/fixtures\">/fixtures</a> | "
+            "<a href=\"/jobs\">/jobs</a></p>"
         )
         return self._shell("Court and Pitch", body)
 
@@ -421,6 +465,76 @@ class App:
             "<p class=\"meta\"><a href=\"/fixtures\">back to fixtures</a></p>"
         )
         return self._shell("Report", body)
+
+    def jobs(self) -> Dict[str, Any]:
+        return {"jobs": self.jobs_ledger.jobs() if self.jobs_ledger is not None else []}
+
+    def job(self, job_id: str) -> Dict[str, Any]:
+        if self.jobs_ledger is None:
+            raise WebAppError(404, "unknown_job", "no job ledger is attached", {"job_id": job_id})
+        return self.jobs_ledger.job(job_id)
+
+    def _jobs_html(self) -> str:
+        rows = self.jobs()["jobs"]
+        if self.jobs_ledger is None:
+            listing = "<div class=\"empty\">No job ledger is attached. Jobs are registered with jobs.py.</div>"
+        elif not rows:
+            listing = "<div class=\"empty\">The job ledger has no registered jobs.</div>"
+        else:
+            body = "".join(
+                "<tr>"
+                f"<td><a href=\"/jobs/{html.escape(row['job_id'], quote=True)}\">"
+                f"<code>{html.escape(row['job_id'])}</code></a></td>"
+                f"<td>{html.escape(row['report_kind'])}</td>"
+                f"<td>{html.escape(row['state'])}</td>"
+                f"<td>{html.escape(row['reason'] or '')}</td>"
+                f"<td class=\"meta\">{html.escape(row['updated_at'])}</td>"
+                "</tr>"
+                for row in rows
+            )
+            listing = (
+                "<table><thead><tr><th>Job</th><th>Kind</th><th>State</th>"
+                "<th>Reason</th><th>Updated</th></tr></thead>"
+                f"<tbody>{body}</tbody></table>"
+            )
+        return self._shell(
+            "Jobs",
+            "<h1>Jobs</h1>"
+            "<p class=\"meta\">Read only. State changes go through jobs.py, not this screen.</p>"
+            f"{listing}",
+        )
+
+    def _job_html(self, job_id: str) -> str:
+        detail = self.job(job_id)
+        job = detail["job"]
+        snapshots = detail["snapshots"]
+        if snapshots:
+            body = "".join(
+                "<tr>"
+                f"<td><code>{html.escape(row['run_id'])}</code></td>"
+                f"<td>{html.escape(row['status'])}</td>"
+                f"<td class=\"num\">{int(row['is_complete'])}</td>"
+                f"<td class=\"meta\">{html.escape(row['created_at'])}</td>"
+                "</tr>"
+                for row in snapshots
+            )
+            listing = (
+                "<table><thead><tr><th>Run</th><th>Status</th>"
+                "<th class=\"num\">Complete</th><th>Created</th></tr></thead>"
+                f"<tbody>{body}</tbody></table>"
+            )
+        else:
+            listing = "<div class=\"empty\">No snapshots yet. This job has not produced a run.</div>"
+        return self._shell(
+            job["job_id"],
+            "<h1><code>" + html.escape(job["job_id"]) + "</code></h1>"
+            f"<p><span class=\"mode\">{html.escape(job['state'])}</span> "
+            f"{html.escape(job['report_kind'])}</p>"
+            f"<p class=\"meta\">reason: {html.escape(job['reason'] or 'none')} | "
+            f"updated {html.escape(job['updated_at'])}</p>"
+            f"<h2>Snapshots</h2>{listing}"
+            "<p class=\"meta\"><a href=\"/jobs\">back to jobs</a></p>",
+        )
 
 
 def make_server(

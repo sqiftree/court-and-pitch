@@ -108,7 +108,7 @@ python3 run_forecast.py --input data/synthetic_upcoming.json --as-of 2025-09-01T
 python3 run_app.py --db results.sqlite --port 8765
 ```
 
-Then open `http://127.0.0.1:8765/`. The home screen names the mode and the snapshot it is reading, each fixture links to `/report/<prediction_id>`, and `/api/health`, `/api/fixtures` and `/api/report/<id>` return the same numbers as JSON. The handler is a pure function, so the tests drive it without a socket and compare every probability against the CLI output for the same prediction. A missing ledger renders an empty state that tells you which command to run instead of guessing. [Full product spec](docs/PRD-v1.md).
+Then open `http://127.0.0.1:8765/`. The home screen names the mode and the snapshot it is reading, each fixture links to `/report/<prediction_id>`, and `/api/health`, `/api/fixtures` and `/api/report/<id>` return the same numbers as JSON. `/jobs` reads the job ledger written by `jobs.py` (pass it with `--jobs-db`) and shows each job's state, reason, and snapshots. Nothing on these screens writes. The handler is a pure function, so the tests drive it without a socket and compare every probability against the CLI output for the same prediction. A missing ledger renders an empty state that tells you which command to run instead of guessing. [Full product spec](docs/PRD-v1.md).
 
 ## Ask the report a question
 

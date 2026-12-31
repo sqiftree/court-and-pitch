@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from courtpitch.jobs import JobConfig, JobStore
 from courtpitch.webapp import App, Ledger, WebAppError, check_bind, make_server
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -159,7 +160,7 @@ class WebAppTest(unittest.TestCase):
         check_bind("127.0.0.1")
 
     def test_rendered_html_has_no_em_dash(self):
-        pages = ["/", "/fixtures"]
+        pages = ["/", "/fixtures", "/jobs"]
         _, _, fixtures = self.get("/api/fixtures")
         for row in json.loads(fixtures)["fixtures"]:
             pages.append(f"/report/{row['prediction_id']}")
@@ -198,6 +199,57 @@ class WebAppTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("docs/PRD-v1.md", readme)
         self.assertRegex(text, re.compile(r"^## 4\. The single app surface", re.MULTILINE))
+
+    def test_jobs_screen_reads_the_job_ledger(self):
+        jobs_path = Path(self.tmp.name) / "jobs.sqlite"
+        with JobStore(jobs_path) as store:
+            store.register_job(
+                JobConfig(
+                    job_id="epl-synth-match",
+                    report_kind="match",
+                    as_of="2025-09-01T12:00:00+07:00",
+                    fixture_id="SYN-UP-U1",
+                    input_path=str(INPUT),
+                ),
+                state="muted",
+                reason="shadow dry run",
+            )
+        app = App(
+            ledger=Ledger(path=self.db),
+            jobs_ledger=Ledger(path=jobs_path),
+        )
+        status, _, body = app.respond("GET", "/api/jobs")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(len(payload["jobs"]), 1)
+        self.assertEqual(payload["jobs"][0]["job_id"], "epl-synth-match")
+        self.assertEqual(payload["jobs"][0]["state"], "muted")
+        self.assertEqual(payload["jobs"][0]["reason"], "shadow dry run")
+
+        status, _, page = app.respond("GET", "/jobs")
+        self.assertEqual(status, 200)
+        html = page.decode("utf-8")
+        self.assertIn("epl-synth-match", html)
+        self.assertIn("muted", html)
+        self.assertNotIn("\u2014", html)
+
+        status, _, body = app.respond("GET", "/api/jobs/epl-synth-match")
+        self.assertEqual(status, 200)
+        detail = json.loads(body)
+        self.assertEqual(detail["job"]["report_kind"], "match")
+        self.assertEqual(detail["snapshots"], [])
+
+        status, _, body = app.respond("GET", "/api/jobs/does-not-exist")
+        self.assertEqual(status, 404)
+        self.assertEqual(json.loads(body)["error"]["code"], "unknown_job")
+
+    def test_jobs_screen_without_ledger_is_an_empty_state(self):
+        status, _, body = self.get("/api/jobs")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["jobs"], [])
+        status, _, page = self.get("/jobs")
+        self.assertEqual(status, 200)
+        self.assertIn("No job ledger", page)
 
 
 if __name__ == "__main__":

@@ -99,6 +99,17 @@ Because the snapshot is frozen after kickoff, the page labels the run as a synth
 
 ![Phone match report](docs/screenshots/match-report-mobile.png)
 
+## Open the ledger as a small app
+
+`run_app.py` serves the same frozen rows over HTTP, so a reader can click through fixtures instead of reading JSON. It binds loopback only, is read-only, and refuses a public bind unless you ask for it:
+
+```sh
+python3 run_forecast.py --input data/synthetic_upcoming.json --as-of 2025-09-01T12:00:00+07:00 --db results.sqlite
+python3 run_app.py --db results.sqlite --port 8765
+```
+
+Then open `http://127.0.0.1:8765/`. The home screen names the mode and the snapshot it is reading, each fixture links to `/report/<prediction_id>`, and `/api/health`, `/api/fixtures` and `/api/report/<id>` return the same numbers as JSON. The handler is a pure function, so the tests drive it without a socket and compare every probability against the CLI output for the same prediction. A missing ledger renders an empty state that tells you which command to run instead of guessing. [Full product spec](docs/PRD-v1.md).
+
 ## Ask the report a question
 
 Both report pages include a read-only assistant. It answers only from the fields frozen on the page, and every answer lists its sources as links that jump to the exact evidence row. When the report holds no matching field, it says so instead of guessing. The assistant runs entirely in the page, so it works offline and never calls a model.

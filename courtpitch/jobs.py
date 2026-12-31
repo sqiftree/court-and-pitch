@@ -425,7 +425,8 @@ class JobStore:
             _rollback(connection)
             raise
         info = self.get_job(config.job_id)
-        assert info is not None
+        if info is None:
+            raise JobError(f"{config.job_id}: job row is missing right after it was registered")
         return info
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
@@ -479,7 +480,8 @@ class JobStore:
             _rollback(connection)
             raise
         info = self.get_job(job_id)
-        assert info is not None
+        if info is None:
+            raise JobError(f"{job_id}: job row is missing right after its state was updated")
         info["changed"] = changed
         return info
 

@@ -511,7 +511,10 @@ class SlipStore:
                         f"{slip_id}: slip was already frozen as a replay and cannot be downgraded"
                     )
                 loaded_existing = self._load_slip_in_tx(slip_id)
-                assert loaded_existing is not None
+                if loaded_existing is None:
+                    raise SlipStoreError(
+                        f"{slip_id}: slip row exists but could not be reloaded from the transaction"
+                    )
                 connection.execute("COMMIT")
                 return SlipFreezeResult(
                     slip=loaded_existing,

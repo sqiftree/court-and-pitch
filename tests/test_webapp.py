@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from courtpitch.parlay import ParlaySlip
 from courtpitch.webapp import App, Ledger, WebAppError, check_bind, make_server
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -198,6 +199,66 @@ class WebAppTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("docs/PRD-v1.md", readme)
         self.assertRegex(text, re.compile(r"^## 4\. The single app surface", re.MULTILINE))
+
+    def test_slip_routes_read_the_frozen_row(self):
+        """The slip screen must echo the stored quote, not recompute it."""
+        from tests.test_slip_freeze import _prepare_sample
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            _forecast, options, _quotes = _prepare_sample(db)
+            slip = ParlaySlip()
+            slip.select(options[0], "H")
+            slip.select(options[1], "A")
+            slip.mark_reviewed()
+            from courtpitch.slip_store import SlipStore
+
+            with SlipStore(db) as store:
+                frozen = store.freeze_slip(
+                    slip,
+                    cutoff="2025-09-01T05:00:00Z",
+                    frozen_at="2025-09-01T05:00:00Z",
+                ).slip
+
+            app = App(ledger=Ledger(path=db))
+            listed = app.slips()
+            self.assertEqual(listed["count"], 1)
+            self.assertEqual(listed["slips"][0]["combined_quote_display"], frozen.combined_quote_display)
+
+            detail = app.slip(frozen.slip_id)
+            self.assertEqual(detail["combined_quote_exact"], frozen.combined_quote_exact)
+            self.assertEqual(detail["joint_probability_status"], frozen.joint_probability_status)
+            self.assertEqual(
+                [(leg["fixture_id"], leg["outcome"], leg["quote_display"]) for leg in detail["legs"]],
+                [(leg.fixture_id, leg.outcome, leg.quote_display) for leg in frozen.legs],
+            )
+
+            status, headers, body = app.respond("GET", f"/api/slips/{frozen.slip_id}")
+            self.assertEqual(status, 200)
+            self.assertIn("application/json", headers["Content-Type"])
+            self.assertEqual(json.loads(body.decode("utf-8"))["combined_quote_display"], "3.00")
+
+            status, _headers, html_body = app.respond("GET", f"/slips/{frozen.slip_id}")
+            self.assertEqual(status, 200)
+            page = html_body.decode("utf-8")
+            self.assertIn(">3.00<", page)
+            self.assertIn("not_estimable", page)
+            self.assertNotIn("settled", page.lower())
+
+            status, _headers, index = app.respond("GET", "/slips")
+            self.assertEqual(status, 200)
+            self.assertIn(frozen.slip_id[:12], index.decode("utf-8"))
+
+    def test_slip_routes_on_a_ledger_without_slip_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            run_cli(db)
+            app = App(ledger=Ledger(path=db))
+            self.assertEqual(app.slips(), {"slips": [], "count": 0})
+            with self.assertRaises(WebAppError) as raised:
+                app.slip("does-not-exist")
+            self.assertEqual(raised.exception.status, 404)
+            self.assertEqual(raised.exception.code, "unknown_slip")
 
 
 if __name__ == "__main__":

@@ -296,6 +296,12 @@ class App:
             return 200, {"Content-Type": JSON_TYPE}, _json(self.slips())
         if path == "/slips":
             return 200, {"Content-Type": HTML_TYPE}, self._slips_html().encode("utf-8")
+        if path.startswith("/api/slips/") and path.endswith("/settlement"):
+            slip_id = unquote(path[len("/api/slips/") : -len("/settlement")])
+            return 200, {"Content-Type": JSON_TYPE}, _json(self.settlement(slip_id))
+        if path.startswith("/slips/") and path.endswith("/settlement"):
+            slip_id = unquote(path[len("/slips/") : -len("/settlement")])
+            return 200, {"Content-Type": HTML_TYPE}, self._settlement_html(slip_id).encode("utf-8")
         if path.startswith("/api/slips/"):
             slip_id = unquote(path[len("/api/slips/") :])
             return 200, {"Content-Type": JSON_TYPE}, _json(self.slip(slip_id))
@@ -313,7 +319,7 @@ class App:
             "db": str(db),
             "db_exists": db.exists(),
             "read_only": True,
-            "screens": ["/", "/fixtures", "/slips", "/api/fixtures", "/api/report/<id>", "/api/slips"],
+            "screens": ["/", "/fixtures", "/slips", "/slips/<id>/settlement", "/api/fixtures", "/api/report/<id>", "/api/slips"],
         }
         if db.exists():
             try:
@@ -500,6 +506,75 @@ class App:
             ],
         }
 
+    def settlement(self, slip_id: str) -> Dict[str, Any]:
+        """Read stored settlement revisions. Never evaluates one.
+
+        A slip with no recorded revision returns an empty history, not a
+        freshly computed pending verdict, so the page cannot disagree with
+        the ledger.
+        """
+        frozen = self.slip(slip_id)
+        with self.ledger.session() as conn:
+            if not _table_exists(conn, "settlement_revisions"):
+                revisions: List[sqlite3.Row] = []
+            else:
+                revisions = conn.execute(
+                    "SELECT settlement_version, supersedes_version, evaluated_at, "
+                    "status, original_combined_quote_display, settled_quote_display, payload "
+                    "FROM settlement_revisions WHERE slip_id = ? ORDER BY settlement_version",
+                    (slip_id,),
+                ).fetchall()
+        history = []
+        for row in revisions:
+            try:
+                body = json.loads(row["payload"])
+            except json.JSONDecodeError as failure:
+                raise WebAppError(
+                    500,
+                    "settlement_unreadable",
+                    f"{slip_id}: settlement revision {row['settlement_version']} payload is not JSON",
+                    detail={"reason": str(failure)},
+                ) from failure
+            if not isinstance(body, dict):
+                raise WebAppError(
+                    500,
+                    "settlement_unreadable",
+                    f"{slip_id}: settlement revision {row['settlement_version']} payload is not an object",
+                )
+            legs = body.get("legs", [])
+            if not isinstance(legs, list):
+                raise WebAppError(
+                    500,
+                    "settlement_unreadable",
+                    f"{slip_id}: settlement revision {row['settlement_version']} legs are not a list",
+                )
+            history.append(
+                {
+                    "settlement_version": row["settlement_version"],
+                    "supersedes_version": row["supersedes_version"],
+                    "evaluated_at": row["evaluated_at"],
+                    "status": row["status"],
+                    "original_combined_quote_display": row["original_combined_quote_display"],
+                    "settled_quote_display": row["settled_quote_display"],
+                    "legs": [
+                        {
+                            "fixture_id": leg.get("fixture_id"),
+                            "status": leg.get("status"),
+                            "result_status": leg.get("result_status"),
+                            "void_reason": leg.get("void_reason"),
+                        }
+                        for leg in body.get("legs", [])
+                    ],
+                }
+            )
+        return {
+            "slip_id": frozen["slip_id"],
+            "frozen_quote_display": frozen["combined_quote_display"],
+            "count": len(history),
+            "current": history[-1] if history else None,
+            "history": history,
+        }
+
     def _slips_html(self) -> str:
         payload = self.slips()
         if not payload["slips"]:
@@ -553,9 +628,48 @@ class App:
             f"<tbody>{legs}</tbody></table>"
             f'<p class="meta">frozen {html.escape(item["frozen_at"])} | '
             f'cutoff {html.escape(item["cutoff"])}</p>'
-            '<p class="meta"><a href="/slips">back to slips</a></p>'
+            f'<p class="meta"><a href="/slips/{html.escape(item["slip_id"], quote=True)}/settlement">'
+            "settlement</a> | <a href=\"/slips\">back to slips</a></p>"
         )
         return self._shell("Slip", body)
+
+    def _settlement_html(self, slip_id: str) -> str:
+        payload = self.settlement(slip_id)
+        current = payload["current"]
+        if current is None:
+            body_rows = '<p class="meta">no settlement recorded for this slip</p>'
+        else:
+            legs = "".join(
+                f'<tr><td><code>{html.escape(str(leg["fixture_id"]))}</code></td>'
+                f'<td>{html.escape(str(leg["status"]))}</td>'
+                f'<td>{html.escape(str(leg["result_status"] or ""))}</td>'
+                f'<td>{html.escape(str(leg["void_reason"] or ""))}</td></tr>'
+                for leg in current["legs"]
+            )
+            revisions = "".join(
+                f'<li>v{row["settlement_version"]}: {html.escape(row["status"])} '
+                f'at {html.escape(row["evaluated_at"])}</li>'
+                for row in payload["history"]
+            )
+            settled = current["settled_quote_display"] or "none"
+            body_rows = (
+                f'<p>status <strong>{html.escape(current["status"])}</strong> '
+                f'(revision {current["settlement_version"]})</p>'
+                f'<p>frozen quote <strong>{html.escape(payload["frozen_quote_display"] or "")}</strong> '
+                f'| settled quote {html.escape(settled)}</p>'
+                '<table><thead><tr><th>Fixture</th><th>Leg</th><th>Result</th>'
+                f'<th>Note</th></tr></thead><tbody>{legs}</tbody></table>'
+                f'<ul>{revisions}</ul>'
+            )
+        body = (
+            f'<h1>Settlement <code>{html.escape(payload["slip_id"][:12])}</code></h1>'
+            '<p class="meta">Read only. This page repeats the stored revision and '
+            "does not settle the slip itself.</p>"
+            f"{body_rows}"
+            f'<p class="meta"><a href="/slips/{html.escape(payload["slip_id"], quote=True)}">'
+            "back to slip</a></p>"
+        )
+        return self._shell("Settlement", body)
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:

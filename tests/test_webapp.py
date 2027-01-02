@@ -282,6 +282,20 @@ class WebAppTest(unittest.TestCase):
             self.assertEqual(status, 200, page)
             self.assertNotIn("\u2014", body, page)
 
+    def test_write_mode_requires_local_origin(self):
+        app = App(ledger=self.app.ledger, allow_ledger_writes=True)
+        with make_server(app, port=0) as server:
+            thread = threading.Thread(target=server.handle_request, daemon=True)
+            thread.start()
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/missing", data=b"",
+                headers={"Origin": "https://example.org"})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=5)
+            self.assertEqual(error.exception.code, 403)
+        with self.assertRaises(WebAppError):
+            make_server(app, host="0.0.0.0", port=0, allow_non_loopback=True)
+
     def test_server_answers_over_a_real_socket(self):
         server = make_server(self.app, host="127.0.0.1", port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

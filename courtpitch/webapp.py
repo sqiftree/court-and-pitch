@@ -33,7 +33,7 @@ from courtpitch import slip_web
 from courtpitch.basket import Basket, BasketError, Baskets
 from courtpitch.parlay import FixtureOption, ParlayError, SyntheticQuote
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -1252,12 +1252,20 @@ def make_server(
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     check_bind(host, allow_non_loopback)
+    if app.allow_ledger_writes and host not in LOOPBACK_HOSTS:
+        raise WebAppError(400, "local_only", "Ledger writes require a loopback host")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "CourtPitch/" + app.version
         protocol_version = "HTTP/1.1"
 
         def _finish(self, method: str) -> None:
+            if app.allow_ledger_writes and method == "POST":
+                authority = self.headers.get("Host", "").lower()
+                local = {f"{h}:{self.server.server_address[1]}" for h in ("127.0.0.1", "localhost", "[::1]")}
+                if authority not in local or self.headers.get("Origin") not in (None, "http://" + authority):
+                    self.send_error(403, "Local requests only")
+                    return
             length = int(self.headers.get("Content-Length") or 0)
             headers_in = {name: value for name, value in self.headers.items()}
             if length > MAX_BODY:

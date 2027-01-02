@@ -84,7 +84,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     try:
         server = make_server(app, host=args.host, port=args.port, allow_non_loopback=args.allow_non_loopback)
-    except OSError as error:
+    except (OSError, WebAppError) as error:
         print(f"cannot bind {args.host}:{args.port}: {error}", file=sys.stderr)
         return 2
 

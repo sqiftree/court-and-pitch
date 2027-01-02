@@ -1,4 +1,4 @@
-"""Read only web surface for the frozen forecast ledger.
+"""Web surface for the frozen forecast ledger.
 
 The ledger views read frozen forecasts from SQLite. Team Scout can request
 FPL or OpenFootball data when COURTPITCH_SCOUT=1. Match Lab computes
@@ -7,9 +7,12 @@ simulations separately from the ledger.
 App.respond handles both HTML and JSON. Tests call it directly without
 starting the HTTP server.
 
-One path writes: ``POST /basket/legs`` edits an in memory draft slip keyed by
-a session cookie. It never touches the ledger, the quotes file, or the disk,
-so the frozen numbers stay frozen; freezing a slip is still ``run_slip.py``.
+By default the surface is read only. ``POST /basket/legs`` edits an in memory
+draft slip keyed by a session cookie and never touches the ledger, the quotes
+file, or the disk. Explicit opt in ledger writes (``allow_ledger_writes``,
+``run_app.py --allow-ledger-writes``) add draft freeze, result revision, and
+settlement routes in ``courtpitch.slip_web``; all writes go through
+``SlipStore`` so frozen inputs stay immutable and corrections append.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from courtpitch import ask, parlay
+from courtpitch import slip_web
 from courtpitch.basket import Basket, BasketError, Baskets
 from courtpitch.parlay import FixtureOption, ParlayError, SyntheticQuote
 
@@ -441,6 +445,7 @@ class App:
     jobs_ledger: Optional[Ledger] = None
     quotes_path: Optional[Path] = None
     baskets: Baskets = field(default_factory=Baskets, compare=False, repr=False)
+    allow_ledger_writes: bool = False
 
     def respond(
         self, method: str, target: str, body: bytes = b"", headers: Optional[Mapping[str, str]] = None
@@ -478,6 +483,9 @@ class App:
         if method == "POST":
             if path in {"/basket/legs", "/api/basket/legs"}:
                 return self._post_basket_leg(path, body, headers)
+            lifecycle = slip_web.handle_post(self, path, body, headers)
+            if lifecycle is not None:
+                return lifecycle
             raise WebAppError(
                 405,
                 "method_not_allowed",
@@ -493,6 +501,7 @@ class App:
             )
         if path == "/ask":
             return self._ask_page(_form_value(parse_qs(query), "prediction_id"))
+        path = slip_web.read_alias(path)
         if path == "/performance":
             report = (Path(__file__).parent / "assets" / "performance.html").read_text(encoding="utf-8")
             return 200, {"Content-Type": HTML_TYPE}, self._shell("Model performance", report).encode()
@@ -561,11 +570,12 @@ class App:
             "mode": None,
             "db": str(db),
             "db_exists": db.exists(),
-            "read_only": True,
+            "read_only": not self.allow_ledger_writes,
             "screens": [
                 "/",
                 "/fixtures",
                 "/basket",
+                "/slip",
                 "/slips",
                 "/slips/<id>",
                 "/slips/<id>/settlement",
@@ -579,7 +589,7 @@ class App:
                 "/api/basket",
                 "/api/report/<id>",
             ],
-            "writable": ["POST /basket/legs"],
+            "writable": slip_web.writable_routes(self),
             "draft_state": "in memory, never the ledger",
         }
         if db.exists():
@@ -737,11 +747,19 @@ class App:
             for item in state["fixtures"]
         ) or '<div class="empty">No fixtures in the latest frozen run yet.</div>'
 
+        if self.allow_ledger_writes:
+            freeze_note = (
+                "ledger writes are enabled, so freezing records a slip in the ledger."
+            )
+        else:
+            freeze_note = (
+                "freezing a slip is still a CLI step, so nothing here becomes a record."
+            )
         body = (
             "<h1>Draft basket</h1>"
             '<p class="meta">Synthetic 1X2 only. The draft lives in this browser session; '
-            "freezing a slip is still a CLI step, so nothing here becomes a record.</p>"
-            f"{notice}{draft}<h2>Pick outcomes</h2>{choices}"
+            f"{freeze_note}</p>"
+            f"{notice}{draft}{slip_web.basket_forms(self, state)}<h2>Pick outcomes</h2>{choices}"
         )
         return self._shell("Draft basket", body)
 
@@ -757,8 +775,12 @@ class App:
             f'<a href="/">Overview</a>{teams}<a href="/performance">Performance</a><a href="/fixtures">Fixtures</a>'
             '<a href="/basket">Basket</a><a href="/slips">Slips</a><a href="/ask">Ask</a><a href="/jobs">Jobs</a></nav>\n'
             f"{body}\n<footer>Court and Pitch {html.escape(self.version)}. "
-            "Frozen ledger, read only, plus a draft basket that lives in memory. "
-            "Ledger probabilities are frozen. Match Lab simulations are computed separately.</footer>\n"
+            + (
+                "Frozen ledger, web ledger writes enabled. "
+                if self.allow_ledger_writes
+                else "Frozen ledger, read only, plus a draft basket that lives in memory. "
+            )
+            + "Ledger probabilities are frozen. Match Lab simulations are computed separately.</footer>\n"
             "</main>\n</body>\n</html>\n"
         )
 
@@ -1150,7 +1172,8 @@ class App:
             f'<p class="meta">frozen {html.escape(item["frozen_at"])} | '
             f'cutoff {html.escape(item["cutoff"])}</p>'
             f'<p class="meta"><a href="/slips/{html.escape(item["slip_id"], quote=True)}/settlement">'
-            "settlement</a> | <a href=\"/slips\">back to slips</a></p>"
+            'settlement</a> | <a href="/slips">back to slips</a></p>'
+            f"{slip_web.slip_forms(self, item)}"
         )
         return self._shell("Slip", body)
 
@@ -1182,11 +1205,17 @@ class App:
                 f'<th>Note</th></tr></thead><tbody>{legs}</tbody></table>'
                 f'<ul>{revisions}</ul>'
             )
+        settlement_note = (
+            "Ledger writes are enabled. Use the form below to append a settlement revision."
+            if self.allow_ledger_writes
+            else "Read only. This page repeats the stored revision and "
+            "does not settle the slip itself."
+        )
         body = (
             f'<h1>Settlement <code>{html.escape(payload["slip_id"][:12])}</code></h1>'
-            '<p class="meta">Read only. This page repeats the stored revision and '
-            "does not settle the slip itself.</p>"
+            f'<p class="meta">{settlement_note}</p>'
             f"{body_rows}"
+            f"{slip_web.settlement_forms(self, payload['slip_id'])}"
             f'<p class="meta"><a href="/slips/{html.escape(payload["slip_id"], quote=True)}">'
             "back to slip</a></p>"
         )

@@ -1,0 +1,20 @@
+services:
+  demo:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - .:/app:ro
+    ports:
+      - "127.0.0.1:8765:8765"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    environment:
+      COURTPITCH_SCOUT: "${COURTPITCH_SCOUT:-1}"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command:
+      - sh
+      - -ec
+      - |
+        python run_forecast.py --input data/synthetic_upcoming.json --as-of 2025-09-01T12:00:00+07:00 --db /tmp/demo.sqlite
+        exec python run_app.py --db /tmp/demo.sqlite --quotes data/synthetic_quotes.json --host 0.0.0.0 --allow-non-loopback --port 8765

@@ -1,0 +1,10 @@
+<section class="lab"><span class="mode">Match Lab / Premier League / Holdout</span>
+<h1>How did the model do?</h1>
+<p>2025/26 was kept out of the smoothing decision. The model gave the actual outcome the highest probability in 126 of 280 eligible matches.</p>
+<div class="labodds"><div>Hit rate<strong>45%</strong></div><div>Log loss<strong>1.066</strong></div><div>Reference<strong>1.103</strong></div></div>
+<p>Lower log loss is better. A confident wrong prediction costs more than a close call.</p></section>
+<h2>What counted?</h2><p>Each prediction uses only earlier dates in that season. We skipped 100 matches because the host needed five home results and the visitor five away. The reference uses league outcome frequencies with one extra count per outcome.</p>
+<h2>Choosing the smoothing weight</h2><p>We compared 4, 8, 12 and 20 equivalent league-average games on two earlier seasons. Eight had the lowest combined log loss. The difference from four was small.</p>
+<ul><li>2023/24 · 275 matches · 0.981 vs 1.057 reference</li><li>2024/25 · 280 matches · 1.014 vs 1.084 reference</li></ul>
+<h2>About Match Lab</h2><p>Independent Poisson scoring uses venue-specific attack and defence rates. No player or injury data. One holdout season does not establish calibration or performance in other leagues.</p>
+<p>OpenFootball snapshot · 2 January 2027. Recheck with <code>docker compose exec demo python -m courtpitch.labcheck</code>. Source revisions can change these figures.</p>

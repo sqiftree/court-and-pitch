@@ -8,6 +8,40 @@ Court and Pitch is an open-source lab for football analysts who want to know wha
 
 [Try the demo](#run-your-first-backtest) · [Freeze a forecast](docs/FORECAST.md) · [Ask the report](docs/ASSISTANT.md) · [Follow a parlay slip](docs/SLIP_LIFECYCLE.md) · [Reproduce the EPL experiment](docs/EPL_EXPERIMENT.md) · [Preview deployment](docs/DEPLOY.md)
 
+## Match Lab v1.0
+
+[Public example](https://sqiftree.github.io/court-and-pitch/v1/) (static snapshot) · [Full application](https://github.com/sqiftree/court-and-pitch/releases/tag/v1.0.0) (Docker)
+
+Compare two clubs in Team scout, then select Predict match. Swap venues to see how home and away records affect the estimates. The [performance page](http://127.0.0.1:8765/performance) explains the 2025/26 holdout: 126 correct top picks from 280 eligible Premier League games. Log loss was 1.066 against 1.103 for league frequencies. These are historical results, not a guarantee.
+
+## Preview the forecast board
+
+Run `docker compose up -d` and open [the local board](http://127.0.0.1:8765/).
+Compare home, draw and away probabilities, then open a match report to see its source snapshot.
+The demo uses synthetic fixtures and quotes, not live matches. It builds a temporary SQLite ledger
+inside the container and mounts the repository read-only. `docker compose down` removes the demo
+and discards the draft basket.
+
+### Explore real clubs separately
+
+Open [Team scout](http://127.0.0.1:8765/teams) and select a league and season.
+Choose Explore to list clubs, or enter one or two names. Club names stay local. The 2026/27 Premier League
+uses [Fantasy Premier League](https://fantasy.premierleague.com/fixtures) fixtures
+and team names. [OpenFootball](https://github.com/openfootball/football.json)
+provides other seasons and fallback data. The server caches one FPL season and
+up to six OpenFootball files in memory in 15-minute windows.
+
+Try [MU vs Brighton](http://localhost:8765/teams?league=en&season=2026&q=MU&vs=Brighton&lab=1#lab).
+Match Lab uses independent Poisson scores, venue-specific scoring and concession
+rates and an eight-match league-average prior. Each side needs five games at its
+respective venue. Simulations pause for missing scores involving either club,
+more than two missing scores league-wide or a current league feed over 14 days old.
+Historical scenarios use the reported season as a whole, not a pre-match cutoff.
+These experimental probabilities have not been calibrated or backtested. No results are inserted into SQLite or passed to the demo model.
+Check the latest score date and missing results before reading form or upcoming dates.
+This is not a live feed. For offline-only mode start with `COURTPITCH_SCOUT=0 docker compose up -d`.
+Outside Compose the feature is disabled unless `COURTPITCH_SCOUT=1`.
+
 ## What four seasons of Premier League data bought us
 
 Does a model that knows each team's attack and defence beat one that only knows how often home teams win? On the **380 matches of the 2024/25 Premier League season**, the four-season Poisson model gave better probabilities than a league-wide frequency baseline trained on the same history.
@@ -98,6 +132,17 @@ Because the snapshot is frozen after kickoff, the page labels the run as a synth
 ![Desktop match report](docs/screenshots/match-report-desktop.png)
 
 ![Phone match report](docs/screenshots/match-report-mobile.png)
+
+## Open the ledger as a small app
+
+`run_app.py` serves the same frozen rows over HTTP, so a reader can click through fixtures instead of reading JSON. It binds loopback only, is read-only, and refuses a public bind unless you ask for it:
+
+```sh
+python3 run_forecast.py --input data/synthetic_upcoming.json --as-of 2025-09-01T12:00:00+07:00 --db results.sqlite
+python3 run_app.py --db results.sqlite --port 8765
+```
+
+Then open `http://127.0.0.1:8765/`. The home screen names the mode and the snapshot it is reading, each fixture links to `/report/<prediction_id>`, and `/api/health`, `/api/fixtures` and `/api/report/<id>` return the same numbers as JSON. `/jobs` reads the job ledger written by `jobs.py` (pass it with `--jobs-db`) and shows each job's state, reason, and snapshots. `/basket` lets you pick outcomes from the latest frozen run and see the combined price, with the draft held in process memory under a cookie and never written to the ledger. Pass `--quotes data/synthetic_quotes.json` to show prices next to each pick. The handler is a pure function, so the tests drive it without a socket and compare every probability against the CLI output for the same prediction. A missing ledger renders an empty state that tells you which command to run instead of guessing. [Full product spec](docs/PRD-v1.md).
 
 ## Ask the report a question
 

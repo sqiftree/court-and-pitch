@@ -1,9 +1,10 @@
 # Preview deployment
 
-The demo URL serves one static page built from the forecast CLI output. It is
-published to a throwaway `preview` branch and served by GitHub Pages. Merging
-the pull request that adds this tooling does not publish anything and does not
-change repository settings.
+GitHub Pages serves the `preview` branch. The [Match Lab snapshot](https://sqiftree.github.io/court-and-pitch/v1/) lives in `v1/` alongside the older synthetic reports at the branch root. The snapshot contains `index.html`, `swap.html` and `performance.html`. It does not run Team Scout or a Python server.
+
+> **Before publishing:** The report tools below replace the branch tree. Preserve the `v1/` pages and any other reports you want to keep in the outgoing tree. Check all three snapshot URLs after deployment.
+
+The instructions below cover the synthetic report workflow only.
 
 ## What leaves the repository
 
@@ -159,13 +160,13 @@ holds the report work.
 
 - Two pages, no routing: only `/` (match report) and `/slip.html` (slip
   report) exist; any other path under the site returns 404.
-- The published branch is disposable. Do not merge it and do not build on it.
+- Do not merge the published branch into `main`.
 - GitHub Pages serves the repository name in the path, so absolute links that
   assume `/` will break. The report must use relative URLs.
 - The smoke check is local. Wiring `python3 tools/smoke_preview.py --dry-run`
   into `.github/workflows/offline.yml` needs a change to a workflow file, which
   this pull request deliberately leaves alone.
-- The page is a synthetic replay of one match. It is not a live prediction, not
+- The root match report is a synthetic replay of one match. It is not a live prediction, not
   a verified historical performance and not evidence for any track record. The
   licensed single-league source with verifiable observation times is still open
   M1 work.

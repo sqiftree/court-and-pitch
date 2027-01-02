@@ -106,6 +106,27 @@ python3 run_app.py --db results.sqlite --port 8765
 
 Then open `http://127.0.0.1:8765/`. The home screen names the mode and the snapshot it is reading, each fixture links to `/report/<prediction_id>`, and `/api/health`, `/api/fixtures` and `/api/report/<id>` return the same numbers as JSON. `/jobs` reads the job ledger written by `jobs.py` (pass it with `--jobs-db`) and shows each job's state, reason, and snapshots. `/basket` lets you pick outcomes from the latest frozen run and see the combined price, with the draft held in process memory under a cookie and never written to the ledger. Pass `--quotes data/synthetic_quotes.json` to show prices next to each pick. The handler is a pure function, so the tests drive it without a socket and compare every probability against the CLI output for the same prediction. A missing ledger renders an empty state that tells you which command to run instead of guessing. [Full product spec](PRD-v1.md).
 
+## Backtest screen and API
+
+`GET /backtest?seed=<int>` renders the walk-forward backtest of the bundled synthetic offline cohort, and `GET /api/backtest?seed=<int>` returns the same JSON payload. The seed is optional, defaults to `20261206`, and must be an integer from 0 to 4294967295; a bad value uses the normal error contract with HTTP 400 and code `bad_seed`.
+
+The backtest uses the existing engines through `courtpitch.data.load_fixtures`, `courtpitch.baseline.walk_forward` and `courtpitch.goals.PoissonGoalsModel`. Each fixture is predicted from kickoffs strictly earlier than its own, and fixtures sharing a kickoff never see each other's result. Every model is scored on the same fixture cohort, so the `baseline` and `poisson_goals` rows are comparable. Each model reports Log loss, Brier, RPS and accuracy with `n` next to every value, plus its own `n` against the cohort `n`.
+
+`Coverage` is scored predictions divided by cohort fixtures. The Poisson model abstains when the truncated score grid leaves tail mass above `max_tail_mass`; the skipped fixture lowers coverage and is listed in `abstentions` with its fixture ID, kickoff and reason. An abstention is never replaced by a guessed probability. Paired differences are computed only on the overlap of predictions from both models. When overlap is zero, `paired.status` is `not_estimable`, the difference and interval are `null`, and the page says `not estimable` with `n=0`.
+
+Confidence intervals use a seeded weekly block bootstrap with replacement. Blocks are ISO matchweeks, the unit of dependence in the fixture schedule; each resample draws whole matchweeks. The number of blocks, iterations, confidence level and seed are reported in `bootstrap`. Two requests with the same seed and parameters return byte-identical JSON, while point estimates do not depend on the seed. Calibration uses reliability bins with `null` for empty bins instead of zero.
+
+The payload has `synthetic`, `mode`, `seed`, `confidence`, `bootstrap`, `cohort`, `models`, `paired`, `abstention_policy` and `notes`. `paired` reports challenger minus reference (`poisson_goals` minus `baseline`); a negative log loss difference means the challenger has lower loss on the overlap.
+
+Run the focused tests and inspect the payload from the repository root:
+
+```sh
+docker compose -p cpeval run --rm --no-deps --entrypoint python demo -m unittest tests.test_backtest -v
+python -m courtpitch.backtest
+python run_app.py --db /tmp/demo.sqlite
+# then open http://127.0.0.1:8765/backtest
+```
+
 ## Ask the report a question
 
 Both report pages include a read-only assistant. It answers only from the fields frozen on the page, and every answer lists its sources as links that jump to the exact evidence row. When the report holds no matching field, it says so instead of guessing. The assistant runs entirely in the page, so it works offline and never calls a model.

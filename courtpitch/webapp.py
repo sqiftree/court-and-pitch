@@ -21,7 +21,7 @@ import html
 import json
 import sqlite3
 
-from courtpitch import scout
+from courtpitch import backtest, scout
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -505,6 +505,16 @@ class App:
         if path == "/performance":
             report = (Path(__file__).parent / "assets" / "performance.html").read_text(encoding="utf-8")
             return 200, {"Content-Type": HTML_TYPE}, self._shell("Model performance", report).encode()
+        if path in {"/backtest", "/api/backtest"}:
+            try:
+                payload = backtest.run_backtest(seed=backtest.parse_seed(query))
+            except backtest.BacktestError as error:
+                raise WebAppError(400, error.code, error.message, error.detail) from error
+            if path == "/api/backtest":
+                return 200, {"Content-Type": JSON_TYPE}, _json(payload)
+            return 200, {"Content-Type": HTML_TYPE}, self._shell(
+                "Backtest", backtest.render_html(payload)
+            ).encode("utf-8")
         if path == "/teams" and scout.enabled():
             status, content = scout.page(query)
             return status, {"Content-Type": HTML_TYPE}, self._shell("Team scout", content).encode()
@@ -584,6 +594,8 @@ class App:
                 "/api/slips/<id>/settlement",
                 "/ask", "/api/ask", "/jobs", "/api/jobs", "/report/<id>",
                 "/performance",
+                "/backtest",
+                "/api/backtest",
                 *(["/teams"] if scout.enabled() else []),
                 "/api/fixtures",
                 "/api/basket",
@@ -772,7 +784,7 @@ class App:
             f"<title>{html.escape(title)}</title>\n"
             f"<style>{STYLE}</style>\n</head>\n<body>\n<main>\n"
             '<nav><a class="brand" href="/"><i>C/P</i> Court and Pitch</a>'
-            f'<a href="/">Overview</a>{teams}<a href="/performance">Performance</a><a href="/fixtures">Fixtures</a>'
+            f'<a href="/">Overview</a>{teams}<a href="/performance">Performance</a><a href="/backtest">Backtest</a><a href="/fixtures">Fixtures</a>'
             '<a href="/basket">Basket</a><a href="/slips">Slips</a><a href="/ask">Ask</a><a href="/jobs">Jobs</a></nav>\n'
             f"{body}\n<footer>Court and Pitch {html.escape(self.version)}. "
             + (

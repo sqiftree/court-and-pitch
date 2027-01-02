@@ -80,3 +80,15 @@ Local CSV input expects `kickoff` or `date`, `home`, `away`, `home_goals` and `a
 - Attack and defence strength are single venue-pooled club values with an eight-match prior; lineups, travel, injuries and shot quality are out of scope.
 - The fixed rho grid, Elo parameters and half-life are experimental defaults, not tuned on a final holdout.
 - Reports should keep synthetic, local and Scout runs separate and should check sample size before claiming that one model beats another.
+## Historical walk-forward check
+
+Source: [OpenFootball snapshot](https://github.com/openfootball/football.json/tree/968ca0175b30f684414ef1e71b8aafd840823fc4). Run `python run_matchlab_v12.py --data /benchmark/*.json` with one file per league and season. Copy `{2023-24,2024-25,2025-26}/{de,en,es,fr,it}.1.json` from that snapshot to `/benchmark/<country>-<start-year>.json`. Each season starts from scratch. Of 5,132 scored results, 3,749 were eligible for all models. Training excludes the entire prediction day. These scores describe these files, not a guarantee for future seasons.
+
+| Model | Log loss | Brier | RPS | Accuracy |
+| :-- | --: | --: | --: | --: |
+| Baseline | 1.015217 | 0.607828 | 0.208804 | 50.01% |
+| Challenger without calibration | 1.001257 | 0.598141 | 0.204233 | 51.72% |
+| Challenger with calibration when available | 1.004402 | 0.600168 | 0.205003 | 51.72% |
+| Elo | 1.013035 | 0.607386 | 0.208784 | 49.77% |
+
+Calibration applied to 2,826 predictions and fell back to raw probabilities for 923. It worsened pooled log loss relative to the raw challenger. Keep the baseline as default pending independent validation.

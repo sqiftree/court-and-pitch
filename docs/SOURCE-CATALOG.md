@@ -1,5 +1,11 @@
 # Source catalog and English league pilot
 
+## Interactive data boundaries
+
+Team Scout requests [OpenFootball season JSON](https://github.com/openfootball/football.json) for England, Spain, Germany, Italy and France. For England 2026/27 it first tries [Fantasy Premier League](https://fantasy.premierleague.com/fixtures) and falls back to OpenFootball. These are changing feeds, not immutable training sets. The cache uses 15-minute windows. Missing scores do not count as draws. Match Lab labels simulations separately from stored predictions. Do not redistribute FPL responses or assume the OpenFootball license applies to them.
+
+Ask reads the selected forecast from SQLite, never the online feed. POST `prediction_id` and `question` as JSON to `/api/ask`. Check `abstain` before interpreting `answer`; `citation_links` point back to the stored report. Jobs exposes source names for failed snapshots, not source payloads.
+
 ## Initial decisions
 
 Use league results for the baseline and event data for player experiments. Do not join two sources based only on team names: check competition, season, date, player identity, and the overlap of matches. The [Opta prediction pilot and UEFA analysis](WEB-PILOT.md) stay separate from the training data.

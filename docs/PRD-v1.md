@@ -1,6 +1,6 @@
 # PRD v1.0: Court and Pitch, one app
 
-Status: draft for implementation. Supersedes nothing in `docs/PRD.md`; it folds the milestones in that document into a single product surface and states what the finished app must do. When the two disagree about the data contract, `docs/PRD.md` wins. When they disagree about scope, this file wins.
+Status: design targets. See section 9 for implementation status. Supersedes nothing in `docs/PRD.md`; it folds the milestones in that document into a single product surface and states what the finished app must do. When the two disagree about the data contract, `docs/PRD.md` wins. When they disagree about scope, this file wins.
 
 ## 1. The problem
 
@@ -88,7 +88,7 @@ Modules keep the existing names. The web layer is new: `courtpitch/webapp.py` (r
 
 Rules:
 
-- `webapp.py` contains no model math. It calls `forecast_upcoming`, `ForecastStore`, `SlipStore`, `evaluate`, `assistant.answer`. A number that appears only in the web layer is a bug.
+- `webapp.py` contains no model math. It calls `forecast_upcoming`, `ForecastStore`, `SlipStore`, `evaluate`, `assistant.answer_question`. A number that appears only in the web layer is a bug.
 - Handlers are pure functions of (request, state) and return (status, headers, body bytes), so tests can drive them without a socket. One socket test proves the server wiring.
 - The HTML is one string template with no external asset. No CDN, no fonts, no analytics, no `file://`.
 
@@ -125,7 +125,7 @@ Rules:
 
 ### W5 Assistant in the app
 
-- The answer path is the existing `assistant.answer`, unchanged. The app adds the retrieval context and the citation rendering.
+- The answer path is the existing `assistant.answer_question`, unchanged. The app adds the retrieval context and the citation rendering.
 - Every answer object carries citations resolvable to a route: prediction ID to `/report/<id>`, slip ID to `/slip/<id>`, document reference to a stable anchor.
 - Done when: a test asserts that every answer from the fixture corpus has at least one resolvable citation, and that an out-of-corpus question abstains.
 
@@ -175,7 +175,7 @@ The app may show a stored value only. It may not recompute a stored probability 
 | **M6** | **Unified web app (W1 to W7)** | **Every screen renders server-side; API contract tests; report parity; loopback only** |
 | M7 | Research study on a licensed cohort | Preregistered protocol, frozen holdout, reproducible notebook, paper draft |
 
-M0 to M5 are built and gated by the existing suite. M6 starts with W1. W1 and W2 have shipped: `run_app.py` serves the home, fixtures and report screens plus their JSON twins, with a parity test that compares HTTP output against `run_forecast.py --json` for the same prediction ID. W3 to W7 remain. M7 depends on licensed data; until that is granted, the study runs on synthetic fixtures and is labeled as a pipeline result, not a finding.
+M0 to M5 have offline regression tests. M6 tracks the local app separately from the static preview. W1 and W2 serve reports with CLI parity. W5 supports forecast questions and report citations, not arbitrary documents or live scouting. W6 exposes snapshot status and failed sources in the job ledger; scheduling is external, so there is no inferred next run. W7 does not turn the static site into a writable app. M7 needs a licensed cohort and a frozen holdout; a historical benchmark alone is not a research finding.
 
 ## 10. Research track
 

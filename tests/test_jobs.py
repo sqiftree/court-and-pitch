@@ -350,6 +350,13 @@ class JobRegistryAndPipelineTest(unittest.TestCase):
                 self.assertEqual(snaps[0]["is_complete"], 0)
                 failed = json.loads(snaps[0]["failed_sources"])
                 self.assertIn("quotes", failed)
+                from courtpitch.webapp import App, Ledger
+                app = App(ledger=Ledger(path=db_path), jobs_ledger=Ledger(path=db_path))
+                for url in ("/jobs", "/jobs/partial-source-guard"):
+                    page = app.respond("GET", url)[2].decode()
+                    self.assertTrue("quotes" in page and "quarantined" in page, url)
+                raw = app.respond("GET", "/api/jobs/partial-source-guard")[2]
+                self.assertEqual(json.loads(raw)["snapshots"][0]["failed_sources"], ["quotes"])
 
                 # Quarantined snapshots cannot be mutated to complete via SQL.
                 with self.assertRaises(sqlite3.IntegrityError):

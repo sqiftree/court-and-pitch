@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from courtpitch import parlay
+from courtpitch import ask, parlay
 from courtpitch.basket import Basket, BasketError, Baskets
 from courtpitch.parlay import FixtureOption, ParlayError, SyntheticQuote
 
@@ -399,12 +399,15 @@ class Ledger:
         with self.session() as conn:
             try:
                 rows = conn.execute(
-                    "SELECT job_id, report_kind, state, reason, created_at, updated_at "
-                    "FROM jobs ORDER BY job_id"
+                    "SELECT j.job_id, report_kind, state, reason, j.created_at, updated_at, "
+                    "s.status AS latest_snapshot, s.failed_sources FROM jobs j "
+                    "LEFT JOIN job_snapshots s ON s.rowid = (SELECT rowid FROM job_snapshots "
+                    "WHERE job_id = j.job_id ORDER BY created_at DESC, rowid DESC LIMIT 1) "
+                    "ORDER BY j.job_id"
                 ).fetchall()
             except sqlite3.OperationalError:
                 return []
-        return [dict(row) for row in rows]
+        return [dict(row, failed_sources=json.loads(row["failed_sources"] or "[]")) for row in rows]
 
     def job(self, job_id: str) -> Dict[str, Any]:
         with self.session() as conn:
@@ -421,11 +424,12 @@ class Ledger:
             if row is None:
                 raise WebAppError(404, "unknown_job", "no job with that id", {"job_id": job_id})
             snapshots = conn.execute(
-                "SELECT run_id, status, is_complete, created_at FROM job_snapshots "
+                "SELECT run_id, status, is_complete, failed_sources, created_at FROM job_snapshots "
                 "WHERE job_id = ? ORDER BY created_at, run_id",
                 (job_id,),
             ).fetchall()
-        return {"job": dict(row), "snapshots": [dict(item) for item in snapshots]}
+        return {"job": dict(row), "snapshots": [dict(item, failed_sources=json.loads(item["failed_sources"]))
+                                                  for item in snapshots]}
 
 
 @dataclass(frozen=True)
@@ -461,6 +465,16 @@ class App:
         headers: Mapping[str, str],
         query: str = "",
     ) -> Tuple[int, Dict[str, str], bytes]:
+        if path in {"/ask", "/api/ask"} and method == "POST":
+            try:
+                pid, question = ask.request(body, _header(headers, "Content-Type"))
+            except (ValueError, RecursionError) as error:
+                raise WebAppError(400, "bad_question", "Select a prediction and ask a question (1 to 300 characters).") from error
+            report = self.ledger.report(pid)
+            result = ask.answer(report, question)
+            if path == "/api/ask":
+                return 200, {"Content-Type": JSON_TYPE}, _json(result)
+            return self._ask_page(pid, result, report["prediction"])
         if method == "POST":
             if path in {"/basket/legs", "/api/basket/legs"}:
                 return self._post_basket_leg(path, body, headers)
@@ -477,6 +491,8 @@ class App:
                 "this surface is read only; mutations run through the CLI",
                 {"method": method, "path": path},
             )
+        if path == "/ask":
+            return self._ask_page(_form_value(parse_qs(query), "prediction_id"))
         if path == "/performance":
             report = (Path(__file__).parent / "assets" / "performance.html").read_text(encoding="utf-8")
             return 200, {"Content-Type": HTML_TYPE}, self._shell("Model performance", report).encode()
@@ -556,6 +572,7 @@ class App:
                 "/api/slips",
                 "/api/slips/<id>",
                 "/api/slips/<id>/settlement",
+                "/ask", "/api/ask", "/jobs", "/api/jobs", "/report/<id>",
                 "/performance",
                 *(["/teams"] if scout.enabled() else []),
                 "/api/fixtures",
@@ -738,7 +755,7 @@ class App:
             f"<style>{STYLE}</style>\n</head>\n<body>\n<main>\n"
             '<nav><a class="brand" href="/"><i>C/P</i> Court and Pitch</a>'
             f'<a href="/">Overview</a>{teams}<a href="/performance">Performance</a><a href="/fixtures">Fixtures</a>'
-            '<a href="/basket">Basket</a><a href="/slips">Slips</a><a href="/jobs">Jobs</a></nav>\n'
+            '<a href="/basket">Basket</a><a href="/slips">Slips</a><a href="/ask">Ask</a><a href="/jobs">Jobs</a></nav>\n'
             f"{body}\n<footer>Court and Pitch {html.escape(self.version)}. "
             "Frozen ledger, read only, plus a draft basket that lives in memory. "
             "Ledger probabilities are frozen. Match Lab simulations are computed separately.</footer>\n"
@@ -824,6 +841,13 @@ class App:
         )
         return self._shell("Fixtures", body)
 
+    def _ask_page(self, pid, result=None, prediction=None):
+        fixtures = self.ledger.fixtures()["fixtures"]
+        if pid and not any(row["prediction_id"] == pid for row in fixtures):
+            fixtures.append(prediction or self.ledger.report(pid)["prediction"])
+        page = ask.page(fixtures, pid, result)
+        return 200, {"Content-Type": HTML_TYPE}, self._shell("Ask", page).encode()
+
     def _report_html(self, prediction_id: str) -> str:
         data = self.ledger.report(prediction_id)
         prediction = data["prediction"]
@@ -851,6 +875,7 @@ class App:
             f"revision {html.escape(str(prediction['fixture_revision']))}</p>"
             f"{bars}<h2>Distribution</h2><table><thead><tr><th>Code</th><th>Outcome</th>"
             f"<th class=\"num\">p</th></tr></thead><tbody>{table_rows}</tbody></table>"
+            f'<p><a href="/ask?prediction_id={html.escape(prediction_id)}">Ask about this forecast</a></p>'
             "<h2>Provenance</h2>"
             f"<p class=\"meta\">prediction <code>{html.escape(prediction['prediction_id'])}</code></p>"
             f"<p class=\"meta\">snapshot <code>{html.escape(prediction['snapshot_hash'])}</code></p>"
@@ -884,13 +909,15 @@ class App:
                 f"<td>{html.escape(row['report_kind'])}</td>"
                 f"<td>{html.escape(row['state'])}</td>"
                 f"<td>{html.escape(row['reason'] or '')}</td>"
+                f"<td>{html.escape(row['latest_snapshot'] or 'Not run')}</td>"
+                f"<td>{html.escape(', '.join(row['failed_sources']) or 'None')}</td>"
                 f"<td class=\"meta\">{html.escape(row['updated_at'])}</td>"
                 "</tr>"
                 for row in rows
             )
             listing = (
                 "<table><thead><tr><th>Job</th><th>Kind</th><th>State</th>"
-                "<th>Reason</th><th>Updated</th></tr></thead>"
+                "<th>Reason</th><th>Snapshot</th><th>Failed sources</th><th>Updated</th></tr></thead>"
                 f"<tbody>{body}</tbody></table>"
             )
         return self._shell(
@@ -909,13 +936,14 @@ class App:
                 "<tr>"
                 f"<td><code>{html.escape(row['run_id'])}</code></td>"
                 f"<td>{html.escape(row['status'])}</td>"
+                f"<td>{html.escape(', '.join(row['failed_sources']) or 'None')}</td>"
                 f"<td class=\"num\">{int(row['is_complete'])}</td>"
                 f"<td class=\"meta\">{html.escape(row['created_at'])}</td>"
                 "</tr>"
                 for row in snapshots
             )
             listing = (
-                "<table><thead><tr><th>Run</th><th>Status</th>"
+                "<table><thead><tr><th>Run</th><th>Status</th><th>Failed sources</th>"
                 "<th class=\"num\">Complete</th><th>Created</th></tr></thead>"
                 f"<tbody>{body}</tbody></table>"
             )

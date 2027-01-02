@@ -1,14 +1,15 @@
 """Read only web surface for the frozen forecast ledger.
 
-One process serves the HTML screen and the JSON API it is built from. The
-module holds no model math: every number it shows is read back from the
-SQLite ledger written by ``run_forecast.py``, so a drift between code and
-data is visible instead of hidden.
+The ledger views read frozen forecasts from SQLite. Team Scout can request
+FPL or OpenFootball data when COURTPITCH_SCOUT=1. Match Lab computes
+simulations separately from the ledger.
 
-The handler is split in two layers. ``App.respond`` is a pure function of
-(method, path) and returns (status, headers, body), which the tests drive
-directly. ``make_server`` only wires that function to a socket. Nothing
-here reaches the network.
+App.respond handles both HTML and JSON. Tests call it directly without
+starting the HTTP server.
+
+One path writes: ``POST /basket/legs`` edits an in memory draft slip keyed by
+a session cookie. It never touches the ledger, the quotes file, or the disk,
+so the frozen numbers stay frozen; freezing a slip is still ``run_slip.py``.
 """
 
 from __future__ import annotations
@@ -16,11 +17,17 @@ from __future__ import annotations
 import html
 import json
 import sqlite3
+
+from courtpitch import scout
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from courtpitch import parlay
+from courtpitch.basket import Basket, BasketError, Baskets
+from courtpitch.parlay import FixtureOption, ParlayError, SyntheticQuote
 
 VERSION = "1.0.0"
 DEFAULT_HOST = "127.0.0.1"
@@ -30,33 +37,10 @@ OUTCOME_ORDER = ("H", "D", "A")
 OUTCOME_LABELS = {"H": "Home win", "D": "Draw", "A": "Away win"}
 JSON_TYPE = "application/json; charset=utf-8"
 HTML_TYPE = "text/html; charset=utf-8"
+BASKET_COOKIE = "cp_basket"
+MAX_BODY = 4096
 
-STYLE = """
-:root { color-scheme: dark; }
-* { box-sizing: border-box; }
-body { margin: 0; padding: 24px 16px 64px; background: #0f1115; color: #e8e6e3;
-       font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-main { max-width: 720px; margin: 0 auto; }
-h1 { font-size: 1.4rem; margin: 0 0 4px; letter-spacing: -0.01em; }
-h2 { font-size: 1rem; margin: 28px 0 8px; text-transform: uppercase;
-     letter-spacing: 0.08em; color: #8b93a1; font-weight: 600; }
-p, li { color: #c9ccd3; }
-a { color: #7fd1b9; }
-.mode { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem;
-        background: #1d2733; color: #9fd6c4; border: 1px solid #2b3a4a; }
-.card { border: 1px solid #262b33; border-radius: 12px; padding: 14px 16px; margin: 10px 0;
-        background: #14171d; }
-.teams { font-weight: 600; }
-.meta { font-size: 0.82rem; color: #8b93a1; }
-.bar { height: 6px; border-radius: 3px; background: #23272f; margin: 6px 0 2px; overflow: hidden; }
-.bar span { display: block; height: 100%; background: #4f9d8b; }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #262b33; font-size: 0.9rem; }
-td.num, th.num { text-align: right; }
-code { font-size: 0.85rem; color: #e0c88a; }
-footer { margin-top: 40px; font-size: 0.78rem; color: #6b7381; }
-.empty { border: 1px dashed #333a45; border-radius: 12px; padding: 18px; color: #9aa2ae; }
-"""
+STYLE = (Path(__file__).parent / "assets" / "board.css").read_text(encoding="utf-8")
 
 
 class WebAppError(Exception):
@@ -91,6 +75,98 @@ def check_bind(host: str, allow_non_loopback: bool = False) -> None:
         "refusing to bind a non loopback host without --allow-non-loopback",
         {"host": host},
     )
+
+
+def _header(headers: Mapping[str, str], name: str) -> str:
+    wanted = name.lower()
+    for key, value in headers.items():
+        if key.lower() == wanted:
+            return value or ""
+    return ""
+
+
+def _cookie(headers: Mapping[str, str], name: str) -> Optional[str]:
+    for part in _header(headers, "cookie").split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name and value:
+            return value
+    return None
+
+
+def _session_cookie(token: Optional[str]) -> Optional[str]:
+    if not token:
+        return None
+    return f"{BASKET_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax"
+
+
+def _form_value(form: Mapping[str, List[str]], name: str) -> str:
+    values = form.get(name) or [""]
+    return (values[0] or "").strip()
+
+
+def _decimal_text(quote: Optional[SyntheticQuote]) -> Optional[str]:
+    if quote is None or quote.decimal_quote is None:
+        return None
+    return parlay.format_decimal_quote(quote.decimal_quote)
+
+
+def _quote_label(quote: Any) -> str:
+    if isinstance(quote, Mapping):
+        quote = quote.get("decimal_quote")
+    return html.escape(str(quote)) if quote else "no quote"
+
+
+def _fixture_choices(options: Mapping[str, FixtureOption]) -> List[Dict[str, Any]]:
+    """Fixtures the basket screen offers, with the quote it would lock in."""
+
+    items: List[Dict[str, Any]] = []
+    for option in sorted(options.values(), key=lambda item: (item.kickoff, item.fixture_id)):
+        items.append(
+            {
+                "fixture_id": option.fixture_id,
+                "home": option.home,
+                "away": option.away,
+                "kickoff": option.kickoff,
+                "outcomes": {
+                    outcome: {
+                        "label": OUTCOME_LABELS[outcome],
+                        "quote": _decimal_text(option.quotes.get(outcome)),
+                    }
+                    for outcome in parlay.OUTCOMES
+                },
+            }
+        )
+    return items
+
+
+def _basket_summary(slip: Mapping[str, Any]) -> str:
+    """Combined price and joint probability, said the way the slip rules say it."""
+
+    combined = slip.get("combined_decimal_quote")
+    if combined:
+        price = html.escape(str(combined))
+    else:
+        missing = slip.get("missing_quote_fixtures") or []
+        price = "not available"
+        if missing:
+            price += " (no stored quote for " + html.escape(", ".join(map(str, missing))) + ")"
+    lines = [
+        f'<p class="meta">{html.escape(str(slip.get("slip_type", "slip")))} / '
+        f'{int(slip.get("leg_count", 0))} leg(s) at a combined price of <strong>{price}</strong>.</p>'
+    ]
+    joint = slip.get("joint_probability")
+    if joint is not None:
+        lines.append(
+            f'<p class="meta">Joint probability from the stored model: <strong>{float(joint):.4f}</strong>.</p>'
+        )
+    elif slip.get("joint_probability_bounds"):
+        low, high = slip["joint_probability_bounds"]
+        lines.append(
+            '<p class="meta">Joint probability: <strong>not estimated</strong> '
+            f'({html.escape(str(slip.get("joint_probability_status")))}). The legs only pin it to '
+            f"{float(low):.4f} to {float(high):.4f}, so the screen shows the range instead of one number.</p>"
+        )
+    return "".join(lines)
 
 
 def _json(payload: Any) -> bytes:
@@ -172,7 +248,7 @@ class Ledger:
                 {"db": str(self.path), "missing": sorted(missing)},
             )
 
-    def fixtures(self) -> Dict[str, Any]:
+    def fixtures(self, *, with_outcomes: bool = False) -> Dict[str, Any]:
         with self.session() as conn:
             self._require_tables(conn)
             latest = conn.execute(
@@ -182,7 +258,7 @@ class Ledger:
             if latest is None:
                 return {"mode": None, "as_of": None, "snapshot_hash": None, "fixtures": []}
             rows = conn.execute(
-                "SELECT fixture_id, home, away, kickoff, prediction_id, fixture_revision"
+                "SELECT fixture_id, home, away, kickoff, prediction_id, fixture_revision, probs"
                 " FROM predictions WHERE snapshot_hash = ?"
                 " ORDER BY kickoff, fixture_id",
                 (latest["snapshot_hash"],),
@@ -195,6 +271,7 @@ class Ledger:
             "replay": bool(latest["replay"]),
             "fixtures": [
                 {
+                    **({"outcomes": _ordered(json.loads(row["probs"]))} if with_outcomes else {}),
                     "fixture_id": row["fixture_id"],
                     "home": row["home"],
                     "away": row["away"],
@@ -205,6 +282,75 @@ class Ledger:
                 for row in rows
             ],
         }
+
+    def options(self, quotes_path: Optional[Path] = None) -> Dict[str, FixtureOption]:
+        """Latest frozen run as parlay fixture options, with synthetic quotes.
+
+        Missing quotes are not an error: an outcome without a quote is exactly
+        what ``ParlaySlip`` refuses to multiply, and the basket says so instead
+        of pretending a combined price exists.
+        """
+
+        quotes = self._quotes(quotes_path)
+        with self.session() as conn:
+            self._require_tables(conn)
+            latest = conn.execute(
+                "SELECT snapshot_hash, mode, as_of FROM forecast_runs"
+                " ORDER BY frozen_at DESC, snapshot_hash DESC LIMIT 1"
+            ).fetchone()
+            if latest is None:
+                return {}
+            rows = conn.execute(
+                "SELECT prediction_id, fixture_id, kickoff, home, away, probs,"
+                " fixture_revision FROM predictions WHERE snapshot_hash = ?"
+                " ORDER BY kickoff, fixture_id",
+                (latest["snapshot_hash"],),
+            ).fetchall()
+        options: Dict[str, FixtureOption] = {}
+        for row in rows:
+            try:
+                probs = json.loads(row["probs"])
+            except (TypeError, json.JSONDecodeError) as error:
+                raise WebAppError(
+                    500,
+                    "bad_ledger",
+                    "a stored prediction has unreadable probabilities",
+                    {"prediction_id": row["prediction_id"]},
+                ) from error
+            options[row["fixture_id"]] = FixtureOption(
+                fixture_id=row["fixture_id"],
+                kickoff=row["kickoff"],
+                home=row["home"],
+                away=row["away"],
+                prediction_id=row["prediction_id"],
+                probs=probs,
+                quotes=dict(quotes.get(row["fixture_id"], {})),
+                mode=latest["mode"],
+                as_of=latest["as_of"],
+                snapshot_hash=latest["snapshot_hash"],
+                schedule_revision=row["fixture_revision"],
+            )
+        return options
+
+    def _quotes(
+        self, quotes_path: Optional[Path] = None
+    ) -> Mapping[str, Mapping[str, SyntheticQuote]]:
+        """Synthetic quotes are optional, but a malformed file is not ignored."""
+
+        if quotes_path is None:
+            return {}
+        path = Path(quotes_path)
+        if not path.exists():
+            return {}
+        try:
+            return parlay.load_synthetic_quotes(path)
+        except ParlayError as error:
+            raise WebAppError(
+                500,
+                "bad_quotes",
+                f"synthetic quotes file cannot be read: {error}",
+                {"path": str(path)},
+            ) from error
 
     def report(self, prediction_id: str) -> Dict[str, Any]:
         if not isinstance(prediction_id, str) or not prediction_id.strip():
@@ -289,21 +435,41 @@ class App:
     ledger: Ledger
     version: str = VERSION
     jobs_ledger: Optional[Ledger] = None
+    quotes_path: Optional[Path] = None
+    baskets: Baskets = field(default_factory=Baskets, compare=False, repr=False)
 
     def respond(
-        self, method: str, target: str, body: bytes = b""
+        self, method: str, target: str, body: bytes = b"", headers: Optional[Mapping[str, str]] = None
     ) -> Tuple[int, Dict[str, str], bytes]:
         method = (method or "").upper()
         path = urlsplit(target or "/").path or "/"
         try:
-            status, headers, payload = self._route(method, path, body)
+            status, response_headers, payload = self._route(
+                method, path, body, headers or {}, urlsplit(target or "/").query
+            )
         except WebAppError as error:
             status = error.status
-            headers = {"Content-Type": JSON_TYPE}
+            response_headers = {"Content-Type": JSON_TYPE}
             payload = _error_body(error.code, error.message, error.detail)
-        return status, headers, payload
+        return status, response_headers, payload
 
-    def _route(self, method: str, path: str, body: bytes) -> Tuple[int, Dict[str, str], bytes]:
+    def _route(
+        self,
+        method: str,
+        path: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        query: str = "",
+    ) -> Tuple[int, Dict[str, str], bytes]:
+        if method == "POST":
+            if path in {"/basket/legs", "/api/basket/legs"}:
+                return self._post_basket_leg(path, body, headers)
+            raise WebAppError(
+                405,
+                "method_not_allowed",
+                "the draft basket is the only writable path; everything else reads",
+                {"method": method, "path": path},
+            )
         if method not in {"GET", "HEAD"}:
             raise WebAppError(
                 405,
@@ -311,6 +477,12 @@ class App:
                 "this surface is read only; mutations run through the CLI",
                 {"method": method, "path": path},
             )
+        if path == "/performance":
+            report = (Path(__file__).parent / "assets" / "performance.html").read_text(encoding="utf-8")
+            return 200, {"Content-Type": HTML_TYPE}, self._shell("Model performance", report).encode()
+        if path == "/teams" and scout.enabled():
+            status, content = scout.page(query)
+            return status, {"Content-Type": HTML_TYPE}, self._shell("Team scout", content).encode()
         if path in {"/", "/index.html"}:
             return 200, {"Content-Type": HTML_TYPE}, self._index_html().encode("utf-8")
         if path == "/healthz" or path == "/api/health":
@@ -335,6 +507,18 @@ class App:
         if path.startswith("/report/"):
             prediction_id = unquote(path[len("/report/") :])
             return 200, {"Content-Type": HTML_TYPE}, self._report_html(prediction_id).encode("utf-8")
+        if path == "/api/basket":
+            headers_out: Dict[str, str] = {"Content-Type": JSON_TYPE}
+            payload, set_cookie = self._basket_payload(headers)
+            if set_cookie:
+                headers_out["Set-Cookie"] = set_cookie
+            return 200, headers_out, _json(payload)
+        if path == "/basket":
+            headers_out = {"Content-Type": HTML_TYPE}
+            state, set_cookie = self._basket_payload(headers)
+            if set_cookie:
+                headers_out["Set-Cookie"] = set_cookie
+            return 200, headers_out, self._basket_html(state).encode("utf-8")
         raise WebAppError(404, "unknown_route", "no screen or endpoint at that path", {"path": path})
 
     def health(self) -> Dict[str, Any]:
@@ -346,7 +530,18 @@ class App:
             "db": str(db),
             "db_exists": db.exists(),
             "read_only": True,
-            "screens": ["/", "/fixtures", "/api/fixtures", "/api/report/<id>"],
+            "screens": [
+                "/",
+                "/fixtures",
+                "/basket",
+                "/performance",
+                *(["/teams"] if scout.enabled() else []),
+                "/api/fixtures",
+                "/api/basket",
+                "/api/report/<id>",
+            ],
+            "writable": ["POST /basket/legs"],
+            "draft_state": "in memory, never the ledger",
         }
         if db.exists():
             try:
@@ -356,50 +551,229 @@ class App:
                 payload["ledger_error"] = error.code
         return payload
 
+    def _basket_payload(
+        self, headers: Mapping[str, str]
+    ) -> Tuple[Dict[str, Any], Optional[str]]:
+        """Draft review plus the fixture choices, and a cookie when one is minted."""
+
+        token = _cookie(headers, BASKET_COOKIE)
+        basket, issued = self.baskets.resolve(token)
+        options = self.ledger.options(self.quotes_path)
+        return self._draft_state(basket, options), _session_cookie(issued)
+
+    @staticmethod
+    def _draft_state(basket: Basket, options: Mapping[str, FixtureOption]) -> Dict[str, Any]:
+        review, drift = basket.review(options)
+        return {
+            "slip": review.to_payload(),
+            "pending_quote_changes": drift,
+            "requires_review": bool(drift),
+            "fixtures": _fixture_choices(options),
+            "draft_state": "in memory, never the ledger",
+            "freeze_hint": "freezing is a CLI step: run_slip.py freeze with the saved slip",
+        }
+
+    def _post_basket_leg(
+        self, path: str, body: bytes, headers: Mapping[str, str]
+    ) -> Tuple[int, Dict[str, str], bytes]:
+        """Edit the session's draft slip. Never touches the ledger."""
+
+        content_type = _header(headers, "content-type")
+        if content_type.split(";")[0].strip().lower() != "application/x-www-form-urlencoded":
+            raise WebAppError(
+                415,
+                "unsupported_media_type",
+                "send the basket form as application/x-www-form-urlencoded",
+                {"content_type": content_type or None},
+            )
+        try:
+            form = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        except UnicodeDecodeError as error:
+            raise WebAppError(400, "bad_form", "the form body is not utf-8") from error
+
+        action = _form_value(form, "action").lower() or "select"
+        fixture_id = _form_value(form, "fixture_id")
+        outcome = _form_value(form, "outcome")
+
+        options = self.ledger.options(self.quotes_path)
+        basket, issued = self.baskets.resolve(_cookie(headers, BASKET_COOKIE))
+        try:
+            if action == "acknowledge":
+                basket.acknowledge()
+                detail = {"action": action}
+            elif action == "select":
+                outcome_status = basket.select(options, fixture_id, outcome)
+                detail = {"action": action, "fixture_id": fixture_id, "outcome": outcome, "selection": outcome_status}
+            elif action == "remove":
+                removed = basket.remove(fixture_id)
+                detail = {"action": action, "fixture_id": fixture_id, "removed": removed}
+            elif action == "clear":
+                basket.clear()
+                detail = {"action": action}
+            else:
+                raise BasketError("action must be select, remove, clear, or acknowledge")
+        except (BasketError, ParlayError) as error:
+            raise WebAppError(
+                400,
+                "bad_basket_mutation",
+                str(error),
+                {"action": action, "fixture_id": fixture_id, "outcome": outcome},
+            ) from error
+
+        if path.startswith("/api/"):
+            payload = self._draft_state(basket, options)
+            payload["last_action"] = detail
+            response = {"Content-Type": JSON_TYPE}
+            cookie = _session_cookie(issued)
+            if cookie:
+                response["Set-Cookie"] = cookie
+            return 200, response, _json(payload)
+
+        out_headers = {"Location": "/basket"}
+        cookie = _session_cookie(issued)
+        if cookie:
+            out_headers["Set-Cookie"] = cookie
+        return 303, out_headers, b""
+
+    def _basket_html(self, state: Mapping[str, Any]) -> str:
+        slip = state["slip"]
+        legs = slip["legs"]
+        if legs:
+            rows = "".join(
+                "<tr>"
+                f"<td>{html.escape(leg['home'])} vs {html.escape(leg['away'])}</td>"
+                f"<td>{html.escape(leg['pick_label'])}</td>"
+                f"<td>{_quote_label(leg['quote'])}</td>"
+                f"<td>{leg['model_probability']:.3f}</td>"
+                '<td><form class="inline" method="post" action="/basket/legs">'
+                '<input type="hidden" name="action" value="remove">'
+                f'<input type="hidden" name="fixture_id" value="{html.escape(leg["fixture_id"])}">'
+                '<button class="quiet" type="submit">remove</button></form></td>'
+                "</tr>"
+                for leg in legs
+            )
+            draft = (
+                "<h2>Draft review</h2>"
+                "<table><thead><tr><th>fixture</th><th>pick</th><th>quote</th>"
+                "<th>model p</th><th></th></tr></thead><tbody>"
+                f"{rows}</tbody></table>"
+                f"{_basket_summary(slip)}"
+                '<form class="inline" method="post" action="/basket/legs">'
+                '<input type="hidden" name="action" value="clear">'
+                '<button class="quiet" type="submit">clear basket</button></form>'
+            )
+        else:
+            draft = (
+                '<div class="empty">No legs yet. Pick an outcome below. '
+                "The draft stays in this browser session and disappears when the server stops.</div>"
+            )
+
+        notice = ""
+        if state["pending_quote_changes"]:
+            moves = "; ".join(
+                f"{change['fixture_id']} {change['outcome']} {change['old_quote']} to {change['new_quote']}"
+                for change in state["pending_quote_changes"]
+            )
+            notice = (
+                '<div class="notice">Quotes moved since the pick: '
+                f"{html.escape(moves)}. The draft needs a fresh review before anything is frozen."
+                '<form method="post" action="/basket/legs">'
+                '<button name="action" value="acknowledge">Acknowledge quote changes</button>'
+                '</form></div>'
+            )
+
+        choices = "".join(
+            '<div class="card">'
+            f'<div class="teams">{html.escape(item["home"])} vs {html.escape(item["away"])}</div>'
+            f'<div class="meta">{html.escape(item["kickoff"])} / {html.escape(item["fixture_id"])}</div>'
+            '<form class="inline" method="post" action="/basket/legs">'
+            '<input type="hidden" name="action" value="select">'
+            f'<input type="hidden" name="fixture_id" value="{html.escape(item["fixture_id"])}">'
+            + "".join(
+                f'<button name="outcome" value="{outcome}">{html.escape(choice["label"])}'
+                f'{" " + html.escape(choice["quote"]) if choice["quote"] else " (no quote)"}</button>'
+                for outcome, choice in item["outcomes"].items()
+            )
+            + "</form></div>"
+            for item in state["fixtures"]
+        ) or '<div class="empty">No fixtures in the latest frozen run yet.</div>'
+
+        body = (
+            "<h1>Draft basket</h1>"
+            '<p class="meta">Synthetic 1X2 only. The draft lives in this browser session; '
+            "freezing a slip is still a CLI step, so nothing here becomes a record.</p>"
+            f"{notice}{draft}<h2>Pick outcomes</h2>{choices}"
+        )
+        return self._shell("Draft basket", body)
+
     def _shell(self, title: str, body: str) -> str:
+        teams = '<a href="/teams">Team scout</a>' if scout.enabled() else ''
         return (
             "<!doctype html>\n<html lang=\"en\">\n<head>\n"
             "<meta charset=\"utf-8\">\n"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
             f"<title>{html.escape(title)}</title>\n"
             f"<style>{STYLE}</style>\n</head>\n<body>\n<main>\n"
+            '<nav><a class="brand" href="/"><i>C/P</i> Court and Pitch</a>'
+            f'<a href="/">Overview</a>{teams}<a href="/performance">Performance</a><a href="/fixtures">Fixtures</a>'
+            '<a href="/basket">Basket</a><a href="/jobs">Jobs</a></nav>\n'
             f"{body}\n<footer>Court and Pitch {html.escape(self.version)}. "
-            "Read only surface over the frozen ledger. Every probability is a stored row, "
-            "not a recomputation.</footer>\n</main>\n</body>\n</html>\n"
+            "Frozen ledger, read only, plus a draft basket that lives in memory. "
+            "Ledger probabilities are frozen. Match Lab simulations are computed separately.</footer>\n"
+            "</main>\n</body>\n</html>\n"
+        )
+
+    @staticmethod
+    def _match_card(fixture: Mapping[str, Any]) -> str:
+        outcomes = fixture["outcomes"]
+        segments = "".join(
+            f'<span style="width:{item["probability"]:.3%}"></span>' for item in outcomes
+        )
+        values = "".join(
+            f'<div>{item["label"]}<b>{item["percent"]}</b></div>' for item in outcomes
+        )
+        revision = fixture["fixture_revision"]
+        badge = "" if revision is None else f"Rev {html.escape(str(revision))}"
+        kickoff = html.escape(fixture["kickoff"]).replace("T", " ").replace("+00:00", " UTC")
+        return (
+            '<article class="match"><div class="line tag">'
+            f'<time>{kickoff}</time><span>{badge}</span></div>'
+            f'<h3>{html.escape(fixture["home"])} <small>vs</small> {html.escape(fixture["away"])}</h3>'
+            f'<div class="split" aria-hidden="true">{segments}</div><div class="odds">{values}</div>'
+            f'<a class="report" href="/report/{html.escape(fixture["prediction_id"])}">View report ↗</a>'
+            '</article>'
         )
 
     def _index_html(self) -> str:
         try:
-            data = self.ledger.fixtures()
-            mode = data.get("mode") or "no run yet"
-            error = ""
+            data = self.ledger.fixtures(with_outcomes=True)
         except WebAppError as failure:
-            data = {"fixtures": [], "as_of": None, "snapshot_hash": None}
-            mode = "ledger unavailable"
-            error = (
-                f"<div class=\"empty\"><strong>{html.escape(failure.code)}</strong> "
-                f"{html.escape(failure.message)}</div>"
-            )
-        rows = "".join(
-            f"<div class=\"card\"><div class=\"teams\">{html.escape(f['home'])} vs "
-            f"{html.escape(f['away'])}</div>"
-            f"<div class=\"meta\">{html.escape(f['kickoff'])} | "
-            f"rev {html.escape(str(f['fixture_revision']))}</div>"
-            f"<div class=\"meta\"><a href=\"/report/{html.escape(f['prediction_id'])}\">"
-            "open report</a></div></div>"
-            for f in data.get("fixtures", [])
-        ) or "<div class=\"empty\">No stored fixtures yet. Build the ledger with "
-        "<code>python3 run_forecast.py</code>.</div>"
+            return self._shell("Court and Pitch", (
+                '<h1>Forecast board</h1><div class="empty"><strong>ledger unavailable</strong> '
+                f'{html.escape(failure.code)}: {html.escape(failure.message)}</div>'
+            ))
+        items = data["fixtures"]
+        mode = html.escape(data["mode"] or "no run yet")
+        cutoff = html.escape(data["as_of"] or "Not set").replace("T", " ").replace("+00:00", " UTC")
+        snapshot = html.escape(data["snapshot_hash"] or "Not created")
+        rows = "".join(self._match_card(item) for item in items) or (
+            '<div class="empty">No stored fixtures yet. Run <code>python3 run_forecast.py</code> '
+            'to build the ledger.</div>'
+        )
         body = (
-            f"<h1>Court and Pitch</h1>\n<p><span class=\"mode\">mode: {html.escape(mode)}</span></p>"
-            f"<p class=\"meta\">cutoff {html.escape(str(data.get('as_of')))} | "
-            f"snapshot {html.escape(str(data.get('snapshot_hash')))}</p>"
-            f"{error}<h2>Fixtures</h2>{rows}"
-            "<h2>Endpoints</h2><p class=\"meta\">"
-            "<a href=\"/api/health\">/api/health</a> | "
-            "<a href=\"/api/fixtures\">/api/fixtures</a> | "
-            "<a href=\"/fixtures\">/fixtures</a> | "
-            "<a href=\"/jobs\">/jobs</a></p>"
+            '<header class="hero">'
+            '<svg viewBox="0 0 400 300" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">'
+            '<path opacity=".35" d="M10 10H390V290H10Z M200 10V290 M10 75H78V225H10 M390 75H322V225H390"/>'
+            '<circle cx="200" cy="150" r="45" opacity=".5"/>'
+            '<path stroke-dasharray="5 6" d="M45 195Q170 15 310 143L376 112"/>'
+            '<circle cx="45" cy="195" r="7" fill="currentColor"/>'
+            '<circle cx="310" cy="143" r="7" fill="currentColor"/></svg>'
+            f'<span class="mode">mode: {mode}</span><h1>Forecast board</h1>'
+            f'<p>Data cutoff: {cutoff}</p></header>'
+            f'<h2>Fixtures ({len(items)})</h2><div class="grid">{rows}</div>'
+            '<details><summary>Snapshot &amp; API</summary>'
+            f'<p><code>{snapshot}</code></p><a href="/api/health">/api/health</a> · '
+            '<a href="/api/fixtures">/api/fixtures</a></details>'
         )
         return self._shell("Court and Pitch", body)
 
@@ -555,8 +929,17 @@ def make_server(
 
         def _finish(self, method: str) -> None:
             length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
-            status, headers, payload = app.respond(method, self.path, body)
+            headers_in = {name: value for name, value in self.headers.items()}
+            if length > MAX_BODY:
+                status, headers, payload = 413, {"Content-Type": JSON_TYPE}, _error_body(
+                    "body_too_large",
+                    f"request bodies are limited to {MAX_BODY} bytes",
+                    {"content_length": length},
+                )
+                self.close_connection = True
+            else:
+                body = self.rfile.read(length) if length else b""
+                status, headers, payload = app.respond(method, self.path, body, headers_in)
             self.send_response(status)
             for name, value in headers.items():
                 self.send_header(name, value)

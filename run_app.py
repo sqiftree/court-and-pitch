@@ -51,6 +51,14 @@ def build_parser():
         action="store_true",
         help="Permit binding a public interface. Prints a warning first.",
     )
+    parser.add_argument(
+        "--allow-ledger-writes",
+        action="store_true",
+        help=(
+            "Opt in to web ledger writes for freezing drafts, recording results, and settlement. "
+            "Default is read only."
+        ),
+    )
     return parser
 
 
@@ -72,10 +80,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         ledger=Ledger(path=db),
         jobs_ledger=Ledger(path=Path(args.jobs_db)) if args.jobs_db else None,
         quotes_path=Path(args.quotes) if args.quotes else None,
+        allow_ledger_writes=args.allow_ledger_writes,
     )
     try:
         server = make_server(app, host=args.host, port=args.port, allow_non_loopback=args.allow_non_loopback)
-    except OSError as error:
+    except (OSError, WebAppError) as error:
         print(f"cannot bind {args.host}:{args.port}: {error}", file=sys.stderr)
         return 2
 
@@ -88,7 +97,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.quotes:
         print(f"quotes   {args.quotes}")
     print(f"serving  http://{host}:{port}/")
-    print("ledger is read only. the basket draft lives in memory. press Ctrl+C to stop.")
+    if args.allow_ledger_writes:
+        print(
+            "ledger writes are enabled: freeze, result, and settlement forms write to the ledger. "
+            "press Ctrl+C to stop."
+        )
+    else:
+        print(
+            "ledger is read only. the basket draft lives in memory. press Ctrl+C to stop."
+        )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

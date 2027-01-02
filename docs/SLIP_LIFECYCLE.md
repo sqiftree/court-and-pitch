@@ -94,6 +94,78 @@ python3 build_slip_demo.py \
   --slip-id <SLIP_ID>
 ```
 
+## Web lifecycle (explicit write opt in)
+
+The web app is read only by default. Without the opt in flag,
+`POST /api/slip/freeze`, `POST /api/slips/<id>/results`, and
+`POST /api/slips/<id>/settle` return `403` with error code `writes_disabled`
+and detail `{"path": ..., "flag": "--allow-ledger-writes"}`. `/api/health`
+reports `"read_only": true` and lists only `POST /basket/legs` as writable.
+The draft basket still lives in the browser session and never touches the
+ledger until a freeze succeeds.
+
+Start the app with explicit ledger writes enabled:
+
+```bash
+python3 run_app.py \
+  --db /tmp/slips.sqlite \
+  --quotes data/synthetic_quotes.json \
+  --allow-ledger-writes
+```
+
+`/api/health` then reports `"read_only": false` and adds the freeze, result,
+and settlement routes to `writable`. Every write delegates to `SlipStore`, so
+frozen slips cannot be updated or deleted and settlement corrections append
+revisions instead of overwriting history.
+
+HTML forms on the local screens:
+
+- `/basket` (alias `/slip`) shows "Freeze this draft" when the draft has legs.
+  The form posts to `/basket/freeze` and redirects to `/slips/<id>` on success.
+- `/slips/<id>` shows "Record result" and "Settle slip" forms.
+- `/slips/<id>/settlement` (alias `/slip/<id>/settle`) shows the stored
+  history plus a settle form. Result corrections are recorded on the slip
+  page.
+
+JSON routes accept `application/json` or
+`application/x-www-form-urlencoded` and return the standard error envelope
+`{"error": {"code", "message", "detail"}}`:
+
+- `POST /api/slip/freeze` (alias `/api/basket/freeze`): freezes the current
+  draft from the basket session cookie. Optional fields are `cutoff` (defaults
+  to the latest frozen run `as_of`), `frozen_at` (defaults to the current UTC
+  time), and `rule_version` (defaults to `m4-sandbox-1x2-v1`). Returns
+  `{slip_id, cutoff, frozen_at, inserted, skipped, combined_quote_display,
+  joint_probability_status, legs, slip}`. Repeating the same freeze is
+  idempotent with `inserted: false` and `skipped: true`. An empty draft is
+  `400 bad_freeze`. A cutoff at or after the earliest kickoff, a leg quote
+  observed after cutoff, or different content for an already frozen slip is
+  `409 freeze_conflict`; the detail names `fixture_id` when a leg is at fault.
+  Quotes that moved since review are `409 draft_quote_drift` with the changes
+  in `detail.changes` and the first affected fixture in `detail.fixture_id`.
+- `POST /api/slips/<id>/results`: appends one match result revision with
+  `fixture_id`, `result_version`, `observed_at`, and `status` (`pending`,
+  `postponed`, `final`, or `void`), plus `actual_outcome` (`H`, `D`, or `A`),
+  `home_goals`, `away_goals`, `void_reason`, `supersedes_version`, and `note`
+  as needed. Returns `{slip_id, inserted, skipped, revision}`. An identical
+  retry is idempotent with `inserted: false` and `skipped: true`. Invalid
+  fields are `400 bad_result`; a fixture that is not a leg is `400 bad_result`
+  with `detail.field: "fixture_id"`; conflicting content for an existing
+  revision is `409 settlement_conflict`.
+- `POST /api/slips/<id>/settle`: appends a settlement revision for
+  `evaluated_at` (optional, defaults to the current UTC time). Returns
+  `{slip_id, settlement_version, supersedes_version, evaluated_at, inserted,
+  skipped, status, original_combined_quote_display, settled_quote_display,
+  settlement}`. The frozen quote stays `3.00` in the Alpha/Delta example while
+  the settled quote appears only once the slip is `won`. An invalid clock is
+  `400 bad_evaluation`; `409 settlement_conflict` reports a conflicting stored
+  settlement payload. Unknown slip IDs return `404 unknown_slip`.
+
+All lifecycle routes refuse a missing or unsupported `Content-Type` with
+`415 unsupported_media_type` and malformed JSON with `400 bad_json`. The
+read only screens, `/api/slips`, `/api/slips/<id>`, and
+`/api/slips/<id>/settlement` continue to work with the default read only app.
+
 ## Settlement and arithmetic rules (`m4-sandbox-1x2-v1`)
 
 - Any `lost` leg settles the whole slip as `lost`, even if another leg is still

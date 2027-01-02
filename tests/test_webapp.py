@@ -65,6 +65,43 @@ class WebAppTest(unittest.TestCase):
         status, headers, body = (app or self.app).respond("GET", path)
         return status, headers, body.decode("utf-8")
 
+    def test_w5_reports_have_resolvable_citations(self):
+        from courtpitch.assistant import suggested_questions
+        self.assertIn('href="/ask"', self.get("/")[2])
+        self.assertEqual(self.get("/ask")[0], 200)
+        for question in suggested_questions():
+            self.assertIn(f'<button name="question" value="{question}"', self.get("/ask")[2])
+        before = self.db.read_bytes()
+        for fixture in self.app.ledger.fixtures()["fixtures"]:
+            pid = fixture["prediction_id"]
+            for question in suggested_questions():
+                body = json.dumps(dict(prediction_id=pid, question=question)).encode()
+                status, _, raw = self.app.respond("POST", "/api/ask", body,
+                                                  {"Content-Type": "application/json"})
+                self.assertEqual(status, 200, raw)
+                result = json.loads(raw)
+                self.assertFalse(result["abstain"], question)
+                self.assertTrue(result["citations"])
+                for link in result["citation_links"]:
+                    self.assertEqual(link["href"], "/report/" + pid)
+                    self.assertEqual(self.get(link["href"])[0], 200)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_w5_abstains_and_validates_context(self):
+        pid = self.app.ledger.fixtures()["fixtures"][0]["prediction_id"]
+        body = f"prediction_id={pid}&question=Who+is+injured%3F%3Cscript%3E".encode()
+        status, _, raw = self.app.respond("POST", "/api/ask", body)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(raw)["abstain"])
+        page = self.app.respond("POST", "/ask", body)[2]
+        self.assertIn(b"&lt;script&gt;", page)
+        self.assertNotIn(b"<script>", page)
+        for bad in (b"{}", b"[1]", b"{", b'{"question":2,"prediction_id":"x"}'):
+            self.assertEqual(self.app.respond("POST", "/api/ask", bad,
+                             {"Content-Type": "application/json"})[0], 400)
+        self.assertEqual(self.app.respond("POST", "/api/ask",
+                         b"prediction_id=unknown&question=Which+fixture")[0], 404)
+
     def test_performance_available_offline(self):
         status, _, page = self.get("/performance")
         self.assertEqual(status, 200)
@@ -244,6 +281,20 @@ class WebAppTest(unittest.TestCase):
             status, _, body = self.get(page)
             self.assertEqual(status, 200, page)
             self.assertNotIn("\u2014", body, page)
+
+    def test_write_mode_requires_local_origin(self):
+        app = App(ledger=self.app.ledger, allow_ledger_writes=True)
+        with make_server(app, port=0) as server:
+            thread = threading.Thread(target=server.handle_request, daemon=True)
+            thread.start()
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/missing", data=b"",
+                headers={"Origin": "https://example.org"})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=5)
+            self.assertEqual(error.exception.code, 403)
+        with self.assertRaises(WebAppError):
+            make_server(app, host="0.0.0.0", port=0, allow_non_loopback=True)
 
     def test_server_answers_over_a_real_socket(self):
         server = make_server(self.app, host="127.0.0.1", port=0)

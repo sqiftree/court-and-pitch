@@ -1,4 +1,4 @@
-"""Read only web surface for the frozen forecast ledger.
+"""Web surface for the frozen forecast ledger.
 
 The ledger views read frozen forecasts from SQLite. Team Scout can request
 FPL or OpenFootball data when COURTPITCH_SCOUT=1. Match Lab computes
@@ -7,9 +7,12 @@ simulations separately from the ledger.
 App.respond handles both HTML and JSON. Tests call it directly without
 starting the HTTP server.
 
-One path writes: ``POST /basket/legs`` edits an in memory draft slip keyed by
-a session cookie. It never touches the ledger, the quotes file, or the disk,
-so the frozen numbers stay frozen; freezing a slip is still ``run_slip.py``.
+By default the surface is read only. ``POST /basket/legs`` edits an in memory
+draft slip keyed by a session cookie and never touches the ledger, the quotes
+file, or the disk. Explicit opt in ledger writes (``allow_ledger_writes``,
+``run_app.py --allow-ledger-writes``) add draft freeze, result revision, and
+settlement routes in ``courtpitch.slip_web``; all writes go through
+``SlipStore`` so frozen inputs stay immutable and corrections append.
 """
 
 from __future__ import annotations
@@ -18,18 +21,19 @@ import html
 import json
 import sqlite3
 
-from courtpitch import scout
+from courtpitch import backtest, scout
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from courtpitch import parlay
+from courtpitch import ask, parlay
+from courtpitch import slip_web
 from courtpitch.basket import Basket, BasketError, Baskets
 from courtpitch.parlay import FixtureOption, ParlayError, SyntheticQuote
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -399,12 +403,15 @@ class Ledger:
         with self.session() as conn:
             try:
                 rows = conn.execute(
-                    "SELECT job_id, report_kind, state, reason, created_at, updated_at "
-                    "FROM jobs ORDER BY job_id"
+                    "SELECT j.job_id, report_kind, state, reason, j.created_at, updated_at, "
+                    "s.status AS latest_snapshot, s.failed_sources FROM jobs j "
+                    "LEFT JOIN job_snapshots s ON s.rowid = (SELECT rowid FROM job_snapshots "
+                    "WHERE job_id = j.job_id ORDER BY created_at DESC, rowid DESC LIMIT 1) "
+                    "ORDER BY j.job_id"
                 ).fetchall()
             except sqlite3.OperationalError:
                 return []
-        return [dict(row) for row in rows]
+        return [dict(row, failed_sources=json.loads(row["failed_sources"] or "[]")) for row in rows]
 
     def job(self, job_id: str) -> Dict[str, Any]:
         with self.session() as conn:
@@ -421,11 +428,12 @@ class Ledger:
             if row is None:
                 raise WebAppError(404, "unknown_job", "no job with that id", {"job_id": job_id})
             snapshots = conn.execute(
-                "SELECT run_id, status, is_complete, created_at FROM job_snapshots "
+                "SELECT run_id, status, is_complete, failed_sources, created_at FROM job_snapshots "
                 "WHERE job_id = ? ORDER BY created_at, run_id",
                 (job_id,),
             ).fetchall()
-        return {"job": dict(row), "snapshots": [dict(item) for item in snapshots]}
+        return {"job": dict(row), "snapshots": [dict(item, failed_sources=json.loads(item["failed_sources"]))
+                                                  for item in snapshots]}
 
 
 @dataclass(frozen=True)
@@ -437,6 +445,7 @@ class App:
     jobs_ledger: Optional[Ledger] = None
     quotes_path: Optional[Path] = None
     baskets: Baskets = field(default_factory=Baskets, compare=False, repr=False)
+    allow_ledger_writes: bool = False
 
     def respond(
         self, method: str, target: str, body: bytes = b"", headers: Optional[Mapping[str, str]] = None
@@ -461,9 +470,22 @@ class App:
         headers: Mapping[str, str],
         query: str = "",
     ) -> Tuple[int, Dict[str, str], bytes]:
+        if path in {"/ask", "/api/ask"} and method == "POST":
+            try:
+                pid, question = ask.request(body, _header(headers, "Content-Type"))
+            except (ValueError, RecursionError) as error:
+                raise WebAppError(400, "bad_question", "Select a prediction and ask a question (1 to 300 characters).") from error
+            report = self.ledger.report(pid)
+            result = ask.answer(report, question)
+            if path == "/api/ask":
+                return 200, {"Content-Type": JSON_TYPE}, _json(result)
+            return self._ask_page(pid, result, report["prediction"])
         if method == "POST":
             if path in {"/basket/legs", "/api/basket/legs"}:
                 return self._post_basket_leg(path, body, headers)
+            lifecycle = slip_web.handle_post(self, path, body, headers)
+            if lifecycle is not None:
+                return lifecycle
             raise WebAppError(
                 405,
                 "method_not_allowed",
@@ -477,9 +499,22 @@ class App:
                 "this surface is read only; mutations run through the CLI",
                 {"method": method, "path": path},
             )
+        if path == "/ask":
+            return self._ask_page(_form_value(parse_qs(query), "prediction_id"))
+        path = slip_web.read_alias(path)
         if path == "/performance":
             report = (Path(__file__).parent / "assets" / "performance.html").read_text(encoding="utf-8")
             return 200, {"Content-Type": HTML_TYPE}, self._shell("Model performance", report).encode()
+        if path in {"/backtest", "/api/backtest"}:
+            try:
+                payload = backtest.run_backtest(seed=backtest.parse_seed(query))
+            except backtest.BacktestError as error:
+                raise WebAppError(400, error.code, error.message, error.detail) from error
+            if path == "/api/backtest":
+                return 200, {"Content-Type": JSON_TYPE}, _json(payload)
+            return 200, {"Content-Type": HTML_TYPE}, self._shell(
+                "Backtest", backtest.render_html(payload)
+            ).encode("utf-8")
         if path == "/teams" and scout.enabled():
             status, content = scout.page(query)
             return status, {"Content-Type": HTML_TYPE}, self._shell("Team scout", content).encode()
@@ -545,24 +580,28 @@ class App:
             "mode": None,
             "db": str(db),
             "db_exists": db.exists(),
-            "read_only": True,
+            "read_only": not self.allow_ledger_writes,
             "screens": [
                 "/",
                 "/fixtures",
                 "/basket",
+                "/slip",
                 "/slips",
                 "/slips/<id>",
                 "/slips/<id>/settlement",
                 "/api/slips",
                 "/api/slips/<id>",
                 "/api/slips/<id>/settlement",
+                "/ask", "/api/ask", "/jobs", "/api/jobs", "/report/<id>",
                 "/performance",
+                "/backtest",
+                "/api/backtest",
                 *(["/teams"] if scout.enabled() else []),
                 "/api/fixtures",
                 "/api/basket",
                 "/api/report/<id>",
             ],
-            "writable": ["POST /basket/legs"],
+            "writable": slip_web.writable_routes(self),
             "draft_state": "in memory, never the ledger",
         }
         if db.exists():
@@ -720,11 +759,19 @@ class App:
             for item in state["fixtures"]
         ) or '<div class="empty">No fixtures in the latest frozen run yet.</div>'
 
+        if self.allow_ledger_writes:
+            freeze_note = (
+                "ledger writes are enabled, so freezing records a slip in the ledger."
+            )
+        else:
+            freeze_note = (
+                "freezing a slip is still a CLI step, so nothing here becomes a record."
+            )
         body = (
             "<h1>Draft basket</h1>"
             '<p class="meta">Synthetic 1X2 only. The draft lives in this browser session; '
-            "freezing a slip is still a CLI step, so nothing here becomes a record.</p>"
-            f"{notice}{draft}<h2>Pick outcomes</h2>{choices}"
+            f"{freeze_note}</p>"
+            f"{notice}{draft}{slip_web.basket_forms(self, state)}<h2>Pick outcomes</h2>{choices}"
         )
         return self._shell("Draft basket", body)
 
@@ -737,11 +784,15 @@ class App:
             f"<title>{html.escape(title)}</title>\n"
             f"<style>{STYLE}</style>\n</head>\n<body>\n<main>\n"
             '<nav><a class="brand" href="/"><i>C/P</i> Court and Pitch</a>'
-            f'<a href="/">Overview</a>{teams}<a href="/performance">Performance</a><a href="/fixtures">Fixtures</a>'
-            '<a href="/basket">Basket</a><a href="/slips">Slips</a><a href="/jobs">Jobs</a></nav>\n'
+            f'<a href="/">Overview</a>{teams}<a href="/performance">Performance</a><a href="/backtest">Backtest</a><a href="/fixtures">Fixtures</a>'
+            '<a href="/basket">Basket</a><a href="/slips">Slips</a><a href="/ask">Ask</a><a href="/jobs">Jobs</a></nav>\n'
             f"{body}\n<footer>Court and Pitch {html.escape(self.version)}. "
-            "Frozen ledger, read only, plus a draft basket that lives in memory. "
-            "Ledger probabilities are frozen. Match Lab simulations are computed separately.</footer>\n"
+            + (
+                "Frozen ledger, web ledger writes enabled. "
+                if self.allow_ledger_writes
+                else "Frozen ledger, read only, plus a draft basket that lives in memory. "
+            )
+            + "Ledger probabilities are frozen. Match Lab simulations are computed separately.</footer>\n"
             "</main>\n</body>\n</html>\n"
         )
 
@@ -824,6 +875,13 @@ class App:
         )
         return self._shell("Fixtures", body)
 
+    def _ask_page(self, pid, result=None, prediction=None):
+        fixtures = self.ledger.fixtures()["fixtures"]
+        if pid and not any(row["prediction_id"] == pid for row in fixtures):
+            fixtures.append(prediction or self.ledger.report(pid)["prediction"])
+        page = ask.page(fixtures, pid, result)
+        return 200, {"Content-Type": HTML_TYPE}, self._shell("Ask", page).encode()
+
     def _report_html(self, prediction_id: str) -> str:
         data = self.ledger.report(prediction_id)
         prediction = data["prediction"]
@@ -851,6 +909,7 @@ class App:
             f"revision {html.escape(str(prediction['fixture_revision']))}</p>"
             f"{bars}<h2>Distribution</h2><table><thead><tr><th>Code</th><th>Outcome</th>"
             f"<th class=\"num\">p</th></tr></thead><tbody>{table_rows}</tbody></table>"
+            f'<p><a href="/ask?prediction_id={html.escape(prediction_id)}">Ask about this forecast</a></p>'
             "<h2>Provenance</h2>"
             f"<p class=\"meta\">prediction <code>{html.escape(prediction['prediction_id'])}</code></p>"
             f"<p class=\"meta\">snapshot <code>{html.escape(prediction['snapshot_hash'])}</code></p>"
@@ -884,13 +943,15 @@ class App:
                 f"<td>{html.escape(row['report_kind'])}</td>"
                 f"<td>{html.escape(row['state'])}</td>"
                 f"<td>{html.escape(row['reason'] or '')}</td>"
+                f"<td>{html.escape(row['latest_snapshot'] or 'Not run')}</td>"
+                f"<td>{html.escape(', '.join(row['failed_sources']) or 'None')}</td>"
                 f"<td class=\"meta\">{html.escape(row['updated_at'])}</td>"
                 "</tr>"
                 for row in rows
             )
             listing = (
                 "<table><thead><tr><th>Job</th><th>Kind</th><th>State</th>"
-                "<th>Reason</th><th>Updated</th></tr></thead>"
+                "<th>Reason</th><th>Snapshot</th><th>Failed sources</th><th>Updated</th></tr></thead>"
                 f"<tbody>{body}</tbody></table>"
             )
         return self._shell(
@@ -909,13 +970,14 @@ class App:
                 "<tr>"
                 f"<td><code>{html.escape(row['run_id'])}</code></td>"
                 f"<td>{html.escape(row['status'])}</td>"
+                f"<td>{html.escape(', '.join(row['failed_sources']) or 'None')}</td>"
                 f"<td class=\"num\">{int(row['is_complete'])}</td>"
                 f"<td class=\"meta\">{html.escape(row['created_at'])}</td>"
                 "</tr>"
                 for row in snapshots
             )
             listing = (
-                "<table><thead><tr><th>Run</th><th>Status</th>"
+                "<table><thead><tr><th>Run</th><th>Status</th><th>Failed sources</th>"
                 "<th class=\"num\">Complete</th><th>Created</th></tr></thead>"
                 f"<tbody>{body}</tbody></table>"
             )
@@ -1122,7 +1184,8 @@ class App:
             f'<p class="meta">frozen {html.escape(item["frozen_at"])} | '
             f'cutoff {html.escape(item["cutoff"])}</p>'
             f'<p class="meta"><a href="/slips/{html.escape(item["slip_id"], quote=True)}/settlement">'
-            "settlement</a> | <a href=\"/slips\">back to slips</a></p>"
+            'settlement</a> | <a href="/slips">back to slips</a></p>'
+            f"{slip_web.slip_forms(self, item)}"
         )
         return self._shell("Slip", body)
 
@@ -1154,11 +1217,17 @@ class App:
                 f'<th>Note</th></tr></thead><tbody>{legs}</tbody></table>'
                 f'<ul>{revisions}</ul>'
             )
+        settlement_note = (
+            "Ledger writes are enabled. Use the form below to append a settlement revision."
+            if self.allow_ledger_writes
+            else "Read only. This page repeats the stored revision and "
+            "does not settle the slip itself."
+        )
         body = (
             f'<h1>Settlement <code>{html.escape(payload["slip_id"][:12])}</code></h1>'
-            '<p class="meta">Read only. This page repeats the stored revision and '
-            "does not settle the slip itself.</p>"
+            f'<p class="meta">{settlement_note}</p>'
             f"{body_rows}"
+            f"{slip_web.settlement_forms(self, payload['slip_id'])}"
             f'<p class="meta"><a href="/slips/{html.escape(payload["slip_id"], quote=True)}">'
             "back to slip</a></p>"
         )
@@ -1183,12 +1252,20 @@ def make_server(
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     check_bind(host, allow_non_loopback)
+    if app.allow_ledger_writes and host not in LOOPBACK_HOSTS:
+        raise WebAppError(400, "local_only", "Ledger writes require a loopback host")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "CourtPitch/" + app.version
         protocol_version = "HTTP/1.1"
 
         def _finish(self, method: str) -> None:
+            if app.allow_ledger_writes and method == "POST":
+                authority = self.headers.get("Host", "").lower()
+                local = {f"{h}:{getattr(self.server, 'server_port', None)}" for h in ("127.0.0.1", "localhost", "[::1]")}
+                if authority not in local or self.headers.get("Origin") not in (None, "http://" + authority):
+                    self.send_error(403, "Local requests only")
+                    return
             length = int(self.headers.get("Content-Length") or 0)
             headers_in = {name: value for name, value in self.headers.items()}
             if length > MAX_BODY:

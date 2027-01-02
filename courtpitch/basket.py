@@ -11,6 +11,7 @@ visible and block edits until the user acknowledges it, then refresh again.
 
 from __future__ import annotations
 
+import copy
 import secrets
 import threading
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -92,6 +93,21 @@ class Basket:
             for change in changes
         ]
         return review, drift
+
+    def freeze_snapshot(
+        self, options: Mapping[str, FixtureOption]
+    ) -> ParlaySlip:
+        """Return a reviewed copy of the draft, refusing drifted quotes."""
+
+        with self._lock:
+            if not self._slip.pending_quote_changes:
+                self._slip.refresh_quotes(options)
+            if self._slip.pending_quote_changes:
+                raise parlay.DraftQuoteDriftError(self._slip.pending_quote_changes)
+            if self._slip.leg_count == 0:
+                raise BasketError("cannot freeze an empty basket")
+            self._slip.mark_reviewed()
+            return copy.deepcopy(self._slip)
 
 
 class Baskets:

@@ -21,6 +21,12 @@ docker compose up -d
 - **[Team Scout](http://localhost:8765/teams)** uses online season results. Pick a league and season, enter two clubs, then select **Explore** and **Predict match**. [Try MU vs Brighton](http://localhost:8765/teams?league=en&season=2026&q=MU&vs=Brighton&lab=1#lab).
 - **[Forecast board](http://localhost:8765/)** uses synthetic fixtures and quotes. Open a match report to inspect the data saved before kickoff. The demo database is temporary and separate from Team Scout.
 
+- **[Match Lab v1.2](MATCHLAB_V1_2.md)** compares the original baseline with experimental alternatives. See the historical walk-forward scores and calibration limits.
+- **[Backtest](http://localhost:8765/backtest)** uses synthetic fixtures by default and compares forecasts on shared fixtures with scores, calibration and coverage.
+- **[Basket](http://localhost:8765/basket)** keeps drafts separate from the ledger. [Enable local writes](docs/SLIP_LIFECYCLE.md) to freeze a slip and record settlement revisions.
+- **[Ask](http://localhost:8765/ask)** answers questions about a saved forecast. Try “What is the cutoff and snapshot hash?” and follow the evidence link back to the report. Questions outside the saved record get no estimate.
+- **[Jobs](http://localhost:8765/jobs)** shows snapshot status and failed sources when a job ledger is attached. The default demo has no scheduler.
+
 For the offline board only, start with `COURTPITCH_SCOUT=0 docker compose up -d`. Stop with `docker compose down`. This discards the demo ledger and draft basket.
 
 ![Team Scout showing the league, season, club filters and a missing score warning](docs/screenshots/team-scout.png)

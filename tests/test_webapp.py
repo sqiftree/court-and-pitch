@@ -8,6 +8,7 @@ reading would fail that comparison as soon as the code and the ledger drift.
 
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -17,8 +18,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from courtpitch.parlay import ParlaySlip
+
 from courtpitch.jobs import JobConfig, JobStore
 from courtpitch.webapp import App, Ledger, WebAppError, check_bind, make_server
+from decimal import Decimal
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT = ROOT / "data" / "synthetic_upcoming.json"
@@ -116,6 +120,7 @@ class WebAppTest(unittest.TestCase):
             with patch("courtpitch.scout.enabled", return_value=enabled):
                 screens = json.loads(self.get("/api/health")[2])["screens"]
                 self.assertIn("/performance", screens)
+                self.assertIn("/slips", screens)
                 self.assertEqual("/teams" in screens, enabled)
 
     def test_health_reports_identity_and_mode(self):
@@ -270,6 +275,249 @@ class WebAppTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("docs/PRD-v1.md", readme)
         self.assertRegex(text, re.compile(r"^## 4\. The single app surface", re.MULTILINE))
+
+    def test_slip_routes_read_the_frozen_row(self):
+        """The slip screen must echo the stored quote, not recompute it."""
+        from tests.test_slip_freeze import _prepare_sample
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            _forecast, options, _quotes = _prepare_sample(db)
+            slip = ParlaySlip()
+            slip.select(options[0], "H")
+            slip.select(options[1], "A")
+            slip.mark_reviewed()
+            from courtpitch.slip_store import SlipStore
+
+            with SlipStore(db) as store:
+                frozen = store.freeze_slip(
+                    slip,
+                    cutoff="2025-09-01T05:00:00Z",
+                    frozen_at="2025-09-01T05:00:00Z",
+                ).slip
+
+            app = App(ledger=Ledger(path=db))
+            listed = app.slips()
+            self.assertEqual(listed["count"], 1)
+            self.assertEqual(listed["slips"][0]["combined_quote_display"], frozen.combined_quote_display)
+
+            detail = app.slip(frozen.slip_id)
+            self.assertEqual(detail["combined_quote_exact"], frozen.combined_quote_exact)
+            self.assertEqual(detail["joint_probability_status"], frozen.joint_probability_status)
+            self.assertEqual(
+                [(leg["fixture_id"], leg["outcome"], leg["quote_display"]) for leg in detail["legs"]],
+                [(leg.fixture_id, leg.outcome, leg.quote_display) for leg in frozen.legs],
+            )
+
+            status, headers, body = app.respond("GET", f"/api/slips/{frozen.slip_id}")
+            self.assertEqual(status, 200)
+            self.assertIn("application/json", headers["Content-Type"])
+            self.assertEqual(json.loads(body.decode("utf-8"))["combined_quote_display"], "3.00")
+
+            status, _headers, html_body = app.respond("GET", f"/slips/{frozen.slip_id}")
+            self.assertEqual(status, 200)
+            page = html_body.decode("utf-8")
+            self.assertIn(">3.00<", page)
+            self.assertIn("not_estimable", page)
+            self.assertNotIn("settled", page.lower())
+
+            status, _headers, index = app.respond("GET", "/slips")
+            self.assertEqual(status, 200)
+            self.assertIn(frozen.slip_id[:12], index.decode("utf-8"))
+
+    def test_settlement_screen_reads_the_stored_revision(self):
+        """The follow screen echoes the settlement row the CLI wrote.
+
+        A postponed result must stay pending, and the frozen quote must
+        survive the page unchanged. Nothing here calls the settlement math.
+        """
+        from courtpitch.settlement import MatchResultRevision
+        from courtpitch.slip_store import SlipStore
+        from tests.test_slip_settlement import _freeze_alpha_delta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            frozen = _freeze_alpha_delta(db)
+            postponed = MatchResultRevision(
+                fixture_id="SYN-UP-U1",
+                result_version=1,
+                observed_at="2025-09-03T03:00:00+00:00",
+                status="postponed",
+                actual_outcome=None,
+            )
+            with SlipStore(db) as store:
+                store.record_result(postponed)
+                store.settle_slip(frozen.slip_id, evaluated_at="2025-09-03T04:00:00+00:00")
+
+            app = App(ledger=Ledger(path=db))
+            payload = app.settlement(frozen.slip_id)
+            self.assertEqual(payload["count"], 1)
+            current = payload["current"]
+            self.assertEqual(current["settlement_version"], 1)
+            self.assertEqual(current["status"], "pending")
+            self.assertEqual(current["original_combined_quote_display"], frozen.combined_quote_display)
+            self.assertIsNone(current["settled_quote_display"])
+            by_fixture = {leg["fixture_id"]: leg["status"] for leg in current["legs"]}
+            self.assertEqual(by_fixture["SYN-UP-U1"], "pending")
+            self.assertEqual(by_fixture["SYN-UP-U2"], "pending")
+
+            status, headers, body = app.respond("GET", f"/api/slips/{frozen.slip_id}/settlement")
+            self.assertEqual(status, 200)
+            self.assertIn("application/json", headers["Content-Type"])
+            echoed = json.loads(body.decode("utf-8"))
+            self.assertEqual(echoed["current"]["original_combined_quote_display"], "3.00")
+
+            status, _headers, page = app.respond("GET", f"/slips/{frozen.slip_id}/settlement")
+            text = page.decode("utf-8")
+            self.assertEqual(status, 200)
+            self.assertIn(">pending<", text)
+            self.assertIn("postponed", text)
+            self.assertIn(">3.00<", text)
+            self.assertNotIn(">lost<", text)
+
+    def test_settlement_screen_without_a_revision_says_so(self):
+        from tests.test_slip_settlement import _freeze_alpha_delta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            frozen = _freeze_alpha_delta(db)
+            app = App(ledger=Ledger(path=db))
+            payload = app.settlement(frozen.slip_id)
+            self.assertEqual(payload["count"], 0)
+            self.assertIsNone(payload["current"])
+            status, _headers, page = app.respond("GET", f"/slips/{frozen.slip_id}/settlement")
+            self.assertEqual(status, 200)
+            self.assertIn("no settlement recorded", page.decode("utf-8"))
+
+    def test_settlement_screen_echoes_the_frozen_quote_verbatim(self):
+        """The displayed frozen quote is the stored one, not a recomputed one.
+
+        The fixture freezes 1.50 x 2.50, which is 3.75, not the 3.00 the
+        other test happens to use. A page that rebuilt the quote from the
+        legs would still pass the other test and fail this one.
+        """
+        from courtpitch.settlement import MatchResultRevision
+        from courtpitch.slip_store import SlipStore
+        from tests.test_slip_settlement import _freeze_alpha_delta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            frozen = _freeze_alpha_delta(db, quote_u1=Decimal("1.50"), quote_u2=Decimal("2.50"))
+            played = MatchResultRevision(
+                fixture_id="SYN-UP-U1",
+                result_version=1,
+                observed_at="2025-09-03T03:00:00+00:00",
+                status="final",
+                actual_outcome="H",
+                home_goals=2,
+                away_goals=0,
+            )
+            with SlipStore(db) as store:
+                store.record_result(played)
+                store.settle_slip(frozen.slip_id, evaluated_at="2025-09-03T04:00:00+00:00")
+
+            app = App(ledger=Ledger(path=db))
+            payload = app.settlement(frozen.slip_id)
+            self.assertEqual(payload["frozen_quote_display"], frozen.combined_quote_display)
+            self.assertEqual(payload["current"]["original_combined_quote_display"], "3.75")
+            status, _headers, page = app.respond("GET", f"/slips/{frozen.slip_id}/settlement")
+            text = page.decode("utf-8")
+            self.assertEqual(status, 200)
+            self.assertIn(">3.75<", text)
+            self.assertNotIn(">3.00<", text)
+
+    def test_settlement_screen_refuses_a_corrupt_payload(self):
+        """A settlement row whose payload is not JSON is an error, not silence."""
+        from tests.test_slip_settlement import _freeze_alpha_delta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            frozen = _freeze_alpha_delta(db)
+            for raw in ('{not json', '{"legs":[null]}'):
+                with self.subTest(raw=raw):
+                    with sqlite3.connect(db) as conn:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO settlement_revisions ("
+                            "slip_id, settlement_version, supersedes_version, evaluated_at, "
+                            "status, original_combined_quote_display, settled_quote_display, "
+                            "result_versions, payload"
+                            ") VALUES (?, 1, NULL, ?, 'pending', '3.00', NULL, '{}', ?)",
+                            (frozen.slip_id, "2025-09-03T04:00:00+00:00", raw),
+                        )
+                    app = App(ledger=Ledger(path=db))
+                    status, headers, body = app.respond("GET", f"/api/slips/{frozen.slip_id}/settlement")
+                    self.assertEqual(status, 500)
+                    self.assertIn("application/json", headers["Content-Type"])
+                    echoed = json.loads(body.decode("utf-8"))
+                    self.assertEqual(echoed["error"]["code"], "settlement_unreadable")
+                    self.assertIn(frozen.slip_id, echoed["error"]["message"])
+
+    def test_settlement_screen_echoes_stored_leg_labels(self):
+        """Won and void labels come from the stored revision, not a recompute.
+
+        The fixture records Delta as void and Alpha as won, so the page must
+        show both labels and the settled quote the ledger wrote. A page that
+        re-ran the rules would still pass the pending test above.
+        """
+        from courtpitch.settlement import MatchResultRevision
+        from courtpitch.slip_store import SlipStore
+        from tests.test_slip_settlement import _freeze_alpha_delta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            frozen = _freeze_alpha_delta(db)
+            voided = MatchResultRevision(
+                fixture_id="SYN-UP-U2",
+                result_version=1,
+                observed_at="2025-09-07T11:00:00+00:00",
+                status="void",
+                actual_outcome=None,
+                void_reason="Match abandoned due to waterlogged pitch",
+            )
+            won = MatchResultRevision(
+                fixture_id="SYN-UP-U1",
+                result_version=1,
+                observed_at="2025-09-06T14:00:00+00:00",
+                status="final",
+                actual_outcome="H",
+                home_goals=2,
+                away_goals=1,
+            )
+            with SlipStore(db) as store:
+                store.record_result(voided)
+                store.record_result(won)
+                outcome = store.settle_slip(frozen.slip_id, evaluated_at="2025-09-07T12:00:00+00:00")
+
+            app = App(ledger=Ledger(path=db))
+            payload = app.settlement(frozen.slip_id)
+            self.assertEqual(payload["current"]["status"], "won")
+            self.assertEqual(payload["current"]["settled_quote_display"], outcome.settlement.settled_quote_display)
+            by_fixture = {leg["fixture_id"]: leg for leg in payload["current"]["legs"]}
+            self.assertEqual(by_fixture["SYN-UP-U1"]["status"], "won")
+            self.assertEqual(by_fixture["SYN-UP-U2"]["status"], "void")
+            self.assertEqual(
+                by_fixture["SYN-UP-U2"]["void_reason"],
+                "Match abandoned due to waterlogged pitch",
+            )
+
+            status, _headers, page = app.respond("GET", f"/slips/{frozen.slip_id}/settlement")
+            text = page.decode("utf-8")
+            self.assertEqual(status, 200)
+            self.assertIn(">won<", text)
+            self.assertIn(">void<", text)
+            self.assertIn("waterlogged pitch", text)
+            self.assertIn(f"settled quote {outcome.settlement.settled_quote_display}", text)
+
+    def test_slip_routes_on_a_ledger_without_slip_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.sqlite"
+            run_cli(db)
+            app = App(ledger=Ledger(path=db))
+            self.assertEqual(app.slips(), {"slips": [], "count": 0})
+            with self.assertRaises(WebAppError) as raised:
+                app.slip("does-not-exist")
+            self.assertEqual(raised.exception.status, 404)
+            self.assertEqual(raised.exception.code, "unknown_slip")
 
     def test_jobs_screen_reads_the_job_ledger(self):
         jobs_path = Path(self.tmp.name) / "jobs.sqlite"

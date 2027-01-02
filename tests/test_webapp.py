@@ -19,6 +19,8 @@ import urllib.request
 from pathlib import Path
 
 from courtpitch.parlay import ParlaySlip
+
+from courtpitch.jobs import JobConfig, JobStore
 from courtpitch.webapp import App, Ledger, WebAppError, check_bind, make_server
 from decimal import Decimal
 
@@ -63,6 +65,64 @@ class WebAppTest(unittest.TestCase):
         status, headers, body = (app or self.app).respond("GET", path)
         return status, headers, body.decode("utf-8")
 
+    def test_performance_available_offline(self):
+        status, _, page = self.get("/performance")
+        self.assertEqual(status, 200)
+        self.assertIn("1.066", page)
+        self.assertIn('href="/performance"', self.get("/")[2])
+
+    def test_scout_opt_in(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", COURTPITCH_SCOUT="1"):
+            status, _, page = self.get("/teams")
+            self.assertEqual(status, 200)
+            self.assertIn("Team scout", page)
+            self.assertIn('href="/teams"', self.get("/")[2])
+        with patch.dict("os.environ", COURTPITCH_SCOUT="0"):
+            self.assertEqual(self.get("/teams")[0], 404)
+
+    def test_scout_season_comparison(self):
+        from unittest.mock import patch
+        from courtpitch import scout
+        rows = [
+            {"date": "2025-10-03", "team1": "East", "team2": "West", "score": [0, 0]},
+            {"date": "2025-10-02", "team1": "West", "team2": "East", "score": {"ft": [1, 3]}},
+            {"date": "2025-10-04", "team1": "East", "team2": "West"},
+        ]
+        with patch.dict("os.environ", COURTPITCH_SCOUT="1"), patch.object(
+            scout, "load", create=True, return_value=rows
+        ) as load:
+            status, _, page = self.get("/teams?league=en&season=2025&q=eas&vs=West")
+            self.assertEqual(status, 200)
+            self.assertIn("1W 1D 0L", page)
+            self.assertIn("0W 1D 1L", page)
+            self.assertIn("Head to head", page)
+            self.assertIn("2025-10-03", page)
+            self.assertNotIn("2025-10-04", page)
+            self.assertEqual(self.get("/teams?league=unknown")[0], 400)
+            load.assert_called_once_with("en", "2025")
+            load.side_effect = TimeoutError
+            self.assertEqual(self.get("/teams?league=en")[0], 503)
+
+    def test_scout_memory_cache_expires(self):
+        from unittest.mock import patch
+        from courtpitch import scout
+        with patch.object(scout, "urlopen") as fetch, patch("time.monotonic", side_effect=[0, 30, 901]):
+            fetch.return_value.__enter__.return_value.read.return_value = b'{"matches":[{"team1":"East"}]}'
+            for count in (1, 1, 2):
+                scout.load("en", "2025")
+                self.assertEqual(fetch.call_count, count)
+
+    def test_health_lists_enabled_screens(self):
+        from unittest.mock import patch
+
+        for enabled in (False, True):
+            with patch("courtpitch.scout.enabled", return_value=enabled):
+                screens = json.loads(self.get("/api/health")[2])["screens"]
+                self.assertIn("/performance", screens)
+                self.assertIn("/slips", screens)
+                self.assertEqual("/teams" in screens, enabled)
+
     def test_health_reports_identity_and_mode(self):
         status, headers, body = self.get("/api/health")
         self.assertEqual(status, 200)
@@ -80,6 +140,20 @@ class WebAppTest(unittest.TestCase):
         self.assertIn("mode: synthetic", body)
         self.assertIn("Alpha", body)
         self.assertIn("Gamma", body)
+
+    def test_dashboard_matches_frozen_reports(self):
+        _, _, page = self.get("/")
+        _, _, payload = self.get("/api/fixtures")
+        fixtures = json.loads(payload)["fixtures"]
+        self.assertNotIn("Rev None", page)
+        cards = page.split('<article class="match">')[1:]
+        self.assertEqual(len(cards), len(fixtures))
+        for card, fixture in zip(cards, fixtures):
+            path = "/report/" + fixture["prediction_id"]
+            self.assertIn(f'href="{path}"', card)
+            _, _, report = self.get("/api" + path)
+            for outcome in json.loads(report)["prediction"]["outcomes"]:
+                self.assertIn(f'<b>{outcome["percent"]}</b>', card)
 
     def test_index_has_no_external_dependency(self):
         _, _, body = self.get("/")
@@ -162,7 +236,7 @@ class WebAppTest(unittest.TestCase):
         check_bind("127.0.0.1")
 
     def test_rendered_html_has_no_em_dash(self):
-        pages = ["/", "/fixtures"]
+        pages = ["/", "/fixtures", "/jobs"]
         _, _, fixtures = self.get("/api/fixtures")
         for row in json.loads(fixtures)["fixtures"]:
             pages.append(f"/report/{row['prediction_id']}")
@@ -359,22 +433,24 @@ class WebAppTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "ledger.sqlite"
             frozen = _freeze_alpha_delta(db)
-            with sqlite3.connect(db) as conn:
-                conn.execute(
-                    "INSERT INTO settlement_revisions ("
-                    "slip_id, settlement_version, supersedes_version, evaluated_at, "
-                    "status, original_combined_quote_display, settled_quote_display, "
-                    "result_versions, payload"
-                    ") VALUES (?, 1, NULL, ?, 'pending', '3.00', NULL, '{}', ?)",
-                    (frozen.slip_id, "2025-09-03T04:00:00+00:00", "{not json"),
-                )
-            app = App(ledger=Ledger(path=db))
-            status, headers, body = app.respond("GET", f"/api/slips/{frozen.slip_id}/settlement")
-            self.assertEqual(status, 500)
-            self.assertIn("application/json", headers["Content-Type"])
-            echoed = json.loads(body.decode("utf-8"))
-            self.assertEqual(echoed["error"]["code"], "settlement_unreadable")
-            self.assertIn(frozen.slip_id, echoed["error"]["message"])
+            for raw in ('{not json', '{"legs":[null]}'):
+                with self.subTest(raw=raw):
+                    with sqlite3.connect(db) as conn:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO settlement_revisions ("
+                            "slip_id, settlement_version, supersedes_version, evaluated_at, "
+                            "status, original_combined_quote_display, settled_quote_display, "
+                            "result_versions, payload"
+                            ") VALUES (?, 1, NULL, ?, 'pending', '3.00', NULL, '{}', ?)",
+                            (frozen.slip_id, "2025-09-03T04:00:00+00:00", raw),
+                        )
+                    app = App(ledger=Ledger(path=db))
+                    status, headers, body = app.respond("GET", f"/api/slips/{frozen.slip_id}/settlement")
+                    self.assertEqual(status, 500)
+                    self.assertIn("application/json", headers["Content-Type"])
+                    echoed = json.loads(body.decode("utf-8"))
+                    self.assertEqual(echoed["error"]["code"], "settlement_unreadable")
+                    self.assertIn(frozen.slip_id, echoed["error"]["message"])
 
     def test_settlement_screen_echoes_stored_leg_labels(self):
         """Won and void labels come from the stored revision, not a recompute.
@@ -442,6 +518,231 @@ class WebAppTest(unittest.TestCase):
                 app.slip("does-not-exist")
             self.assertEqual(raised.exception.status, 404)
             self.assertEqual(raised.exception.code, "unknown_slip")
+
+    def test_jobs_screen_reads_the_job_ledger(self):
+        jobs_path = Path(self.tmp.name) / "jobs.sqlite"
+        with JobStore(jobs_path) as store:
+            store.register_job(
+                JobConfig(
+                    job_id="epl-synth-match",
+                    report_kind="match",
+                    as_of="2025-09-01T12:00:00+07:00",
+                    fixture_id="SYN-UP-U1",
+                    input_path=str(INPUT),
+                ),
+                state="muted",
+                reason="shadow dry run",
+            )
+        app = App(
+            ledger=Ledger(path=self.db),
+            jobs_ledger=Ledger(path=jobs_path),
+        )
+        status, _, body = app.respond("GET", "/api/jobs")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(len(payload["jobs"]), 1)
+        self.assertEqual(payload["jobs"][0]["job_id"], "epl-synth-match")
+        self.assertEqual(payload["jobs"][0]["state"], "muted")
+        self.assertEqual(payload["jobs"][0]["reason"], "shadow dry run")
+
+        status, _, page = app.respond("GET", "/jobs")
+        self.assertEqual(status, 200)
+        html = page.decode("utf-8")
+        self.assertIn("epl-synth-match", html)
+        self.assertIn("muted", html)
+        self.assertNotIn("\u2014", html)
+
+        status, _, body = app.respond("GET", "/api/jobs/epl-synth-match")
+        self.assertEqual(status, 200)
+        detail = json.loads(body)
+        self.assertEqual(detail["job"]["report_kind"], "match")
+        self.assertEqual(detail["snapshots"], [])
+
+        status, _, body = app.respond("GET", "/api/jobs/does-not-exist")
+        self.assertEqual(status, 404)
+        self.assertEqual(json.loads(body)["error"]["code"], "unknown_job")
+
+    def test_jobs_screen_without_ledger_is_an_empty_state(self):
+        status, _, body = self.get("/api/jobs")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["jobs"], [])
+        status, _, page = self.get("/jobs")
+        self.assertEqual(status, 200)
+        self.assertIn("No job ledger", page)
+
+
+class BasketDraftTest(unittest.TestCase):
+    """The basket screen edits an in-memory draft and never writes a record."""
+
+    FORM = "application/x-www-form-urlencoded"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.db = Path(cls.tmp.name) / "ledger.sqlite"
+        run_cli(cls.db)
+        cls.quotes = ROOT / "data" / "synthetic_quotes.json"
+        cls.app = App(ledger=Ledger(path=cls.db), quotes_path=cls.quotes)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def open_basket(self, cookie=None):
+        headers = {"Cookie": cookie} if cookie else {}
+        status, out, body = self.app.respond("GET", "/api/basket", b"", headers)
+        self.assertEqual(status, 200)
+        cookie = out.get("Set-Cookie")
+        return json.loads(body), (cookie.split(";")[0] if cookie else cookie)
+
+    def post(self, body, cookie, content_type=FORM, app=None):
+        headers = {"Cookie": cookie, "Content-Type": content_type} if cookie else {
+            "Content-Type": content_type
+        }
+        return (app or self.app).respond("POST", "/basket/legs", body.encode("utf-8"), headers)
+
+    def test_api_first_select_returns_same_draft_after_reload(self):
+        fid = self.open_basket()[0]["fixtures"][0]["fixture_id"]
+        for cookie in (None, "cp_basket=expired"):
+            headers = {"Content-Type": self.FORM}
+            if cookie:
+                headers["Cookie"] = cookie
+            status, out, body = self.app.respond(
+                "POST", "/api/basket/legs", f"fixture_id={fid}&outcome=H".encode(), headers)
+            self.assertEqual(status, 200)
+            legs = json.loads(body)["slip"]["legs"]
+            self.assertEqual(len(legs), 1)
+            saved, _ = self.open_basket(out["Set-Cookie"].split(";")[0])
+            self.assertEqual(saved["slip"]["legs"], legs)
+
+    def test_quote_warning_survives_reload_until_acknowledged(self):
+        quotes = Path(self.tmp.name) / "moving.json"
+        quotes.write_text(self.quotes.read_text())
+        app = App(ledger=self.app.ledger, quotes_path=quotes)
+        _, out, _ = self.post("fixture_id=SYN-UP-U1&outcome=H", None, app=app)
+        cookie = out["Set-Cookie"].split(";")[0]
+        quotes.write_text(quotes.read_text().replace('"2.00"', '"2.10"'))
+
+        def state():
+            return json.loads(app.respond("GET", "/api/basket", b"", {"Cookie": cookie})[2])
+
+        self.assertTrue(state()["requires_review"])
+        self.assertTrue(state()["requires_review"])
+        for action in ("action=clear", "action=remove&fixture_id=SYN-UP-U1",
+                       "fixture_id=SYN-UP-U2&outcome=A"):
+            self.assertEqual(self.post(action, cookie, app=app)[0], 400)
+        self.assertIn(b"acknowledge", app.respond("GET", "/basket", b"", {"Cookie": cookie})[2])
+        self.assertEqual(self.post("action=acknowledge", cookie, app=app)[0], 303)
+        self.assertFalse(state()["requires_review"])
+
+    def test_first_visit_mints_a_cookie_and_shows_fixtures(self):
+        payload, cookie = self.open_basket()
+        self.assertTrue(cookie.startswith("cp_basket="))
+        _, raw, _ = self.app.respond("GET", "/api/basket")
+        self.assertIn("HttpOnly", raw["Set-Cookie"])
+        self.assertIn("SameSite=Lax", raw["Set-Cookie"])
+        self.assertEqual(payload["slip"]["legs"], [])
+        self.assertTrue(payload["fixtures"])
+        first = payload["fixtures"][0]
+        self.assertTrue(first["fixture_id"])
+        self.assertIn("H", first["outcomes"])
+
+    def test_existing_cookie_is_reused_not_reissued(self):
+        _, cookie = self.open_basket()
+        payload, again = self.open_basket(cookie)
+        self.assertIsNone(again)
+        self.assertEqual(payload["slip"]["legs"], [])
+
+    def test_select_then_review_shows_one_leg(self):
+        payload, cookie = self.open_basket()
+        fixture = payload["fixtures"][0]
+        status, headers, _ = self.post(
+            f"action=select&fixture_id={fixture['fixture_id']}&outcome=H", cookie
+        )
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/basket")
+
+        payload, _ = self.open_basket(cookie)
+        legs = payload["slip"]["legs"]
+        self.assertEqual(len(legs), 1)
+        self.assertEqual(legs[0]["outcome"], "H")
+        self.assertEqual(payload["slip"]["leg_count"], 1)
+        self.assertFalse(payload["requires_review"])
+
+    def test_select_same_fixture_replaces_the_leg(self):
+        payload, cookie = self.open_basket()
+        fixture = payload["fixtures"][0]
+        self.post(f"action=select&fixture_id={fixture['fixture_id']}&outcome=H", cookie)
+        self.post(f"action=select&fixture_id={fixture['fixture_id']}&outcome=A", cookie)
+        payload, _ = self.open_basket(cookie)
+        self.assertEqual(len(payload["slip"]["legs"]), 1)
+        self.assertEqual(payload["slip"]["legs"][0]["outcome"], "A")
+
+    def test_remove_and_clear_leave_an_empty_draft(self):
+        payload, cookie = self.open_basket()
+        first = payload["fixtures"][0]["fixture_id"]
+        self.post(f"action=select&fixture_id={first}&outcome=H", cookie)
+        status, _, _ = self.post(f"action=remove&fixture_id={first}", cookie)
+        self.assertEqual(status, 303)
+        payload, _ = self.open_basket(cookie)
+        self.assertEqual(payload["slip"]["legs"], [])
+
+        self.post(f"action=select&fixture_id={first}&outcome=H", cookie)
+        status, _, _ = self.post("action=clear", cookie)
+        self.assertEqual(status, 303)
+        payload, _ = self.open_basket(cookie)
+        self.assertEqual(payload["slip"]["legs"], [])
+
+    def test_unknown_fixture_and_outcome_are_reported_not_swallowed(self):
+        _, cookie = self.open_basket()
+        status, _, body = self.post("action=select&fixture_id=NOPE&outcome=H", cookie)
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"]["code"], "bad_basket_mutation")
+        status, _, body = self.post("action=jump", cookie)
+        self.assertEqual(status, 400)
+
+    def test_form_must_be_urlencoded(self):
+        _, cookie = self.open_basket()
+        status, _, body = self.post("action=clear", cookie, content_type="text/plain")
+        self.assertEqual(status, 415)
+        self.assertEqual(json.loads(body)["error"]["code"], "unsupported_media_type")
+
+    def test_draft_never_reaches_the_ledger(self):
+        before = self.app.ledger.fixtures()
+        payload, cookie = self.open_basket()
+        self.post(f"action=select&fixture_id={payload['fixtures'][0]['fixture_id']}&outcome=H", cookie)
+        after = self.app.ledger.fixtures()
+        self.assertEqual(before, after)
+
+    def test_basket_screen_renders_the_draft_and_its_buttons(self):
+        payload, cookie = self.open_basket()
+        fixture = payload["fixtures"][0]
+        self.post(f"action=select&fixture_id={fixture['fixture_id']}&outcome=H", cookie)
+        status, _, body = self.app.respond("GET", "/basket", b"", {"Cookie": cookie})
+        page = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("Draft basket", page)
+        self.assertIn("Draft review", page)
+        self.assertIn("remove", page)
+        self.assertIn("clear basket", page)
+        self.assertIn("freezing a slip is still a CLI step", page)
+
+    def test_basket_screen_without_cookie_is_an_empty_state(self):
+        status, headers, body = self.app.respond("GET", "/basket")
+        page = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("No legs yet", page)
+        self.assertIn("Set-Cookie", headers)
+
+    def test_basket_is_safe_without_a_quotes_file(self):
+        app = App(ledger=Ledger(path=self.db))
+        payload, cookie = self.open_basket()
+        plain, _ = self.open_basket(cookie)
+        status, _, body = app.respond("GET", "/api/basket")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["slip"]["legs"], [])
+        self.assertEqual(plain["slip"]["legs"], [])
+        self.assertEqual(payload["slip"]["legs"], [])
 
 
 if __name__ == "__main__":

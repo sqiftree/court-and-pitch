@@ -138,3 +138,18 @@ python3 run_job.py demo --db jobs.sqlite --output-dir site --json
   `index.html`.
 
 Exit codes: 0 on success, 2 on a disabled job or any pipeline error.
+
+## Web view of the ledger
+
+`run_app.py` can serve the same job ledger read only:
+
+```
+python3 run_app.py --db results.sqlite --jobs-db jobs.sqlite
+```
+
+`/jobs` lists every registered job with its state, reason and last update, and
+`/jobs/<job_id>` shows the snapshots that job produced. `/api/jobs` and
+`/api/jobs/<job_id>` return the same rows as JSON. Both are read only: muting,
+disabling and registering still go through `run_job.py`. With no `--jobs-db`
+the page shows an empty state, and an ID that is not in the ledger answers 404
+with code `unknown_job`.

@@ -4,8 +4,9 @@
     python3 run_app.py --port 9000 --db results.sqlite
 
 The ledger must exist before the app has anything to show. Build one with
-``run_forecast.py --db results.sqlite``. The server never writes, never
-opens a network connection, and refuses a non loopback bind unless asked.
+``run_forecast.py --db results.sqlite``. The server never writes to the
+ledger and refuses a non loopback bind unless asked. Team Scout can fetch
+remote fixtures. Set COURTPITCH_SCOUT=0 to disable those requests. The basket screen edits a draft held in process memory.
 """
 
 from __future__ import annotations
@@ -36,6 +37,16 @@ def build_parser():
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Bind port. 0 picks a free one.")
     parser.add_argument("--db", default="results.sqlite", help="SQLite ledger to read.")
     parser.add_argument(
+        "--quotes",
+        default=None,
+        help="Synthetic quotes JSON. Omit and the basket lists fixtures without prices.",
+    )
+    parser.add_argument(
+        "--jobs-db",
+        default=None,
+        help="SQLite job ledger written by jobs.py. Omit to show an empty jobs screen.",
+    )
+    parser.add_argument(
         "--allow-non-loopback",
         action="store_true",
         help="Permit binding a public interface. Prints a warning first.",
@@ -57,7 +68,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
 
     db = Path(args.db)
-    app = App(ledger=Ledger(path=db))
+    app = App(
+        ledger=Ledger(path=db),
+        jobs_ledger=Ledger(path=Path(args.jobs_db)) if args.jobs_db else None,
+        quotes_path=Path(args.quotes) if args.quotes else None,
+    )
     try:
         server = make_server(app, host=args.host, port=args.port, allow_non_loopback=args.allow_non_loopback)
     except OSError as error:
@@ -67,8 +82,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     host, port = server.server_address[0], server.server_address[1]
     print(f"Court and Pitch {app.version}")
     print(f"ledger   {db}{'' if db.exists() else ' (missing, screens render an empty state)'}")
+    if args.jobs_db:
+        jobs_db = Path(args.jobs_db)
+        print(f"jobs     {jobs_db}{'' if jobs_db.exists() else ' (missing, jobs screen is empty)'}")
+    if args.quotes:
+        print(f"quotes   {args.quotes}")
     print(f"serving  http://{host}:{port}/")
-    print("read only. press Ctrl+C to stop.")
+    print("ledger is read only. the basket draft lives in memory. press Ctrl+C to stop.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
